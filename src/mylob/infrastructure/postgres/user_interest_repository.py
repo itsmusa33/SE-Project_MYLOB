@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from sqlalchemy import Engine, text
+
+from mylob.domain.model.affinity import UserInterest
+from mylob.domain.ports.repositories import UserInterestRepository
+
+
+class PostgresUserInterestRepository(UserInterestRepository):
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def get_interests(self, user_id):
+        with self._engine.begin() as conn:
+            rows = conn.execute(text("""
+                SELECT user_id, topic_id, affinity, is_explicit, updated_at
+                FROM user_interests WHERE user_id = :u"""), {"u": user_id})
+            return [UserInterest(r.user_id, r.topic_id, float(r.affinity), r.is_explicit, r.updated_at)
+                    for r in rows]
+
+    def replace_explicit(self, user_id, topic_ids, seed_affinity):
+        ids = sorted(topic_ids)
+        with self._engine.begin() as conn:       # one transaction: all or nothing
+            conn.execute(text("""
+                UPDATE user_interests SET is_explicit = false, affinity = 0, updated_at = now()
+                WHERE user_id = :u AND is_explicit AND NOT (topic_id = ANY(:ids))"""),
+                {"u": user_id, "ids": ids})
+            conn.execute(text("""
+                INSERT INTO user_interests (user_id, topic_id, affinity, is_explicit)
+                SELECT :u, t, :seed, true FROM unnest(CAST(:ids AS integer[])) AS t
+                ON CONFLICT (user_id, topic_id) DO UPDATE
+                SET is_explicit = true,
+                    affinity = GREATEST(user_interests.affinity, EXCLUDED.affinity),
+                    updated_at = now()"""), {"u": user_id, "ids": ids, "seed": seed_affinity})
+
+    def save_affinity(self, user_id, topic_id, affinity, touched_at):
+        with self._engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO user_interests (user_id, topic_id, affinity, is_explicit, created_at, updated_at)
+                VALUES (:u, :t, :a, false, :ts, :ts)
+                ON CONFLICT (user_id, topic_id) DO UPDATE
+                SET affinity = EXCLUDED.affinity, updated_at = EXCLUDED.updated_at"""),
+                {"u": user_id, "t": topic_id, "a": affinity, "ts": touched_at})
