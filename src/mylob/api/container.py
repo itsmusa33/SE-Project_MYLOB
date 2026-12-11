@@ -11,7 +11,7 @@ from mylob.application.feed_service import FeedService
 from mylob.application.scheduler import PeriodicJob
 from mylob.application.security import PasswordHasher
 from mylob.application.user_service import UserService
-from mylob.infrastructure.db import create_db_engine
+from mylob.infrastructure.db import create_db_engine, create_telemetry_engine
 from mylob.infrastructure.postgres.account_repositories import (
     PostgresTopicRepository, PostgresUserRepository,
 )
@@ -48,13 +48,14 @@ class Container:
 
 def build_container(settings: Settings) -> Container:
     engine = create_db_engine(settings.database_url)
+    telemetry_engine = create_telemetry_engine(settings.database_url)
     cfg = settings.feed
     posts = PostgresPostRepository(engine)
     interests = PostgresUserInterestRepository(engine)
     follows = PostgresFollowRepository(engine)
-    seen = PostgresSeenPostRepository(engine)
+    seen = PostgresSeenPostRepository(telemetry_engine)
     trending = PostgresTrendingRepository(engine)
-    interactions = PostgresInteractionRepository(engine)
+    interactions = PostgresInteractionRepository(telemetry_engine)
 
     bus = build_event_bus(cfg, posts, interests, interactions, seen)
     pipeline = build_pipeline(cfg, posts, trending, seen)

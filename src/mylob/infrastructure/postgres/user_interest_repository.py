@@ -4,17 +4,22 @@ from sqlalchemy import Engine, text
 
 from mylob.domain.model.affinity import UserInterest
 from mylob.domain.ports.repositories import UserInterestRepository
+from ..db import read_only_engine
+
+
+_GET_INTERESTS_SQL = text("""
+    SELECT user_id, topic_id, affinity, is_explicit, updated_at
+    FROM user_interests WHERE user_id = :u""")
 
 
 class PostgresUserInterestRepository(UserInterestRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+        self._ro = read_only_engine(engine)
 
     def get_interests(self, user_id):
-        with self._engine.begin() as conn:
-            rows = conn.execute(text("""
-                SELECT user_id, topic_id, affinity, is_explicit, updated_at
-                FROM user_interests WHERE user_id = :u"""), {"u": user_id})
+        with self._ro.connect() as conn:
+            rows = conn.execute(_GET_INTERESTS_SQL, {"u": user_id})
             return [UserInterest(r.user_id, r.topic_id, float(r.affinity), r.is_explicit, r.updated_at)
                     for r in rows]
 
