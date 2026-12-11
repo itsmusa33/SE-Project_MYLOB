@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from mylob.domain.model.entities import Topic, UserAccount
 from mylob.domain.ports.repositories import DuplicateAccountError, TopicRepository, UserRepository
+from ..db import read_only_engine
 
 _USER_COLS = "id, email, username, display_name, password_hash, onboarding_completed_at IS NOT NULL AS onboarded"
 
@@ -18,6 +19,7 @@ def _account(r) -> UserAccount:
 class PostgresUserRepository(UserRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+        self._ro = read_only_engine(engine)
 
     def add(self, email, username, display_name, password_hash):
         try:
@@ -33,14 +35,14 @@ class PostgresUserRepository(UserRepository):
             raise
 
     def get_by_email(self, email) -> Optional[UserAccount]:
-        with self._engine.begin() as conn:
+        with self._ro.connect() as conn:
             row = conn.execute(text(
                 f"SELECT {_USER_COLS} FROM users WHERE lower(email) = lower(:e) AND deleted_at IS NULL"),
                 {"e": email}).first()
             return _account(row) if row else None
 
     def get_by_id(self, user_id) -> Optional[UserAccount]:
-        with self._engine.begin() as conn:
+        with self._ro.connect() as conn:
             row = conn.execute(text(
                 f"SELECT {_USER_COLS} FROM users WHERE id = :i AND deleted_at IS NULL"), {"i": user_id}).first()
             return _account(row) if row else None
@@ -55,16 +57,17 @@ class PostgresUserRepository(UserRepository):
 class PostgresTopicRepository(TopicRepository):
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+        self._ro = read_only_engine(engine)
 
     def list_active(self):
-        with self._engine.begin() as conn:
+        with self._ro.connect() as conn:
             rows = conn.execute(text("SELECT id, slug, name FROM topics WHERE is_active ORDER BY name"))
             return [Topic(r.id, r.slug, r.name) for r in rows]
 
     def active_ids_among(self, topic_ids):
         if not topic_ids:
             return frozenset()
-        with self._engine.begin() as conn:
+        with self._ro.connect() as conn:
             rows = conn.execute(text("SELECT id FROM topics WHERE is_active AND id = ANY(CAST(:ids AS integer[]))"),
                                 {"ids": sorted(topic_ids)})
             return frozenset(r[0] for r in rows)

@@ -85,6 +85,7 @@ def make_client(api_db_url: str) -> Iterator[Callable[..., TestClient]]:
         for client, container in reversed(clients):
             client.__exit__(None, None, None)
             container.feed_service._posts._engine.dispose()
+            container.feed_service._pipeline._filters[1]._seen._engine.dispose()
 
 
 @pytest.fixture

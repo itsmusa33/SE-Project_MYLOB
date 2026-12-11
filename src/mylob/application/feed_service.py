@@ -64,13 +64,15 @@ class FeedService:
                 full = cached
             else:               # E16: cache expired or superseded -> restart at page 1
                 offset, expired = 0, True
-        if full is None:
+        from_cache = full is not None
+        if not from_cache:
             request = FeedRequest(user_id, limit, hub_filter, now, self._build_profile(user_id, now))
             full = self._pipeline.execute(request)
             self._cache.put(user_id, hub_key, full, self._config.cache_ttl_seconds)
 
         page = full.page(offset, limit)
-        page = self._drop_inactive(page)  # E17: filter deleted posts at read time
+        if from_cache:
+            page = self._drop_inactive(page)  # E17: filter deleted posts at read time on cache hit
         page = replace(
             page, cursor_expired=expired,
             next_cursor=(self._encode_cursor(full.snapshot_id, page.next_offset)

@@ -5,9 +5,12 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
+import anyio
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mylob.application.errors import Conflict, NotFound, Unauthorized, ValidationFailed
 from .container import Container, build_container
@@ -23,6 +26,7 @@ def create_app(container: Container | None = None, settings: Settings | None = N
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 100
         container.start()           # event-bus worker + trending refresh + seen purge
         yield
         container.stop()
@@ -32,16 +36,34 @@ def create_app(container: Container | None = None, settings: Settings | None = N
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
                        allow_methods=["*"], allow_headers=["*"])
 
-    @app.middleware("http")
-    async def request_context(request: Request, call_next):          # NFR-11
-        request.state.request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
-        start = time.perf_counter()
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request.state.request_id
-        logger.info("request_id=%s %s %s -> %d in %.1f ms", request.state.request_id,
-                    request.method, request.url.path, response.status_code,
-                    (time.perf_counter() - start) * 1000)
-        return response
+    class RequestContextMiddleware:                                   # NFR-11 (zero BaseHTTPMiddleware overhead)
+        def __init__(self, inner: ASGIApp) -> None:
+            self._app = inner
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] != "http":
+                await self._app(scope, receive, send)
+                return
+            headers = Headers(scope=scope)
+            req_id = headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+            scope.setdefault("state", {})["request_id"] = req_id
+            start = time.perf_counter()
+            status_code = 500
+
+            async def send_wrapper(message: Message) -> None:
+                nonlocal status_code
+                if message["type"] == "http.response.start":
+                    status_code = message["status"]
+                    out_headers = MutableHeaders(scope=message)
+                    out_headers["X-Request-ID"] = req_id
+                await send(message)
+
+            await self._app(scope, receive, send_wrapper)
+            logger.info("request_id=%s %s %s -> %d in %.1f ms", req_id,
+                        scope.get("method", "-"), scope.get("path", "-"), status_code,
+                        (time.perf_counter() - start) * 1000)
+
+    app.add_middleware(RequestContextMiddleware)
 
     def _error(status: int):
         async def handler(_: Request, exc: Exception):

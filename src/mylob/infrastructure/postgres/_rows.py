@@ -14,12 +14,18 @@ CANDIDATE_COLUMNS = """
 ACTIVE_AUTHOR_JOIN = "JOIN users u ON u.id = p.author_id AND u.deleted_at IS NULL"
 
 
+_HUB_BY_VALUE = {h.value: h for h in HubCategory}
+
+
 def to_candidate(row) -> PostCandidate:
-    m = row._mapping
+    (
+        post_id, author_id, author_username, hub_category, title, metadata,
+        like_count, comment_count, bookmark_count, created_at, tag_ids,
+    ) = row
     return PostCandidate(
-        post_id=m["post_id"], author_id=m["author_id"], author_username=m["author_username"],
-        hub_category=HubCategory(m["hub_category"]), title=m["title"], created_at=m["created_at"],
-        tag_ids=frozenset(m["tag_ids"] or ()), like_count=m["like_count"],
-        comment_count=m["comment_count"], bookmark_count=m["bookmark_count"],
-        metadata=m["metadata"],
+        post_id=post_id, author_id=author_id, author_username=author_username,
+        hub_category=_HUB_BY_VALUE[hub_category], title=title, created_at=created_at,
+        tag_ids=frozenset(tag_ids or ()), like_count=like_count,
+        comment_count=comment_count, bookmark_count=bookmark_count,
+        metadata=metadata,
     )
