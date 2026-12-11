@@ -45,3 +45,7 @@ forbidden_modules = [
 name = "Layered architecture (inward dependencies only)"
 type = "layers"
 layers = ["mylob.api | mylob.infrastructure", "mylob.application", "mylob.domain"]
+ignore_imports = [
+    # Composition root wires concrete Postgres repositories into services.
+    "mylob.api.container -> mylob.infrastructure.**",
+]
