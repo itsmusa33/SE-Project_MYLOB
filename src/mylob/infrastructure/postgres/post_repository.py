@@ -42,7 +42,7 @@ class PostgresPostRepository(PostRepository):
         return self._candidates(f"""
             SELECT {CANDIDATE_COLUMNS}
             FROM posts p {ACTIVE_AUTHOR_JOIN}
-            WHERE p.author_id = ANY(:author_ids) AND p.author_id <> :user_id
+            WHERE p.author_id = ANY(CAST(:author_ids AS bigint[])) AND p.author_id <> :user_id
               AND p.deleted_at IS NULL AND p.created_at >= :since {hub}
             ORDER BY p.created_at DESC, p.id DESC LIMIT :limit""", params)
 
@@ -56,7 +56,7 @@ class PostgresPostRepository(PostRepository):
             FROM posts p {ACTIVE_AUTHOR_JOIN}
             WHERE p.deleted_at IS NULL AND p.author_id <> :user_id AND p.created_at >= :since {hub}
               AND EXISTS (SELECT 1 FROM post_topics pt
-                          WHERE pt.post_id = p.id AND pt.topic_id = ANY(:topic_ids))
+                          WHERE pt.post_id = p.id AND pt.topic_id = ANY(CAST(:topic_ids AS integer[])))
             ORDER BY p.created_at DESC, p.id DESC LIMIT :limit""", params)
 
     def find_by_ids(self, post_ids):
@@ -64,7 +64,7 @@ class PostgresPostRepository(PostRepository):
             return []
         return self._candidates(f"""
             SELECT {CANDIDATE_COLUMNS} FROM posts p {ACTIVE_AUTHOR_JOIN}
-            WHERE p.id = ANY(:ids) AND p.deleted_at IS NULL""", {"ids": list(post_ids)})
+            WHERE p.id = ANY(CAST(:ids AS bigint[])) AND p.deleted_at IS NULL""", {"ids": list(post_ids)})
 
     def find_newest_per_hub(self, user_id, per_hub):
         return self._candidates(f"""
@@ -82,7 +82,7 @@ class PostgresPostRepository(PostRepository):
         with self._engine.begin() as conn:
             rows = conn.execute(text(f"""
                 SELECT p.id FROM posts p {ACTIVE_AUTHOR_JOIN}
-                WHERE p.id = ANY(:ids) AND p.deleted_at IS NULL"""), {"ids": list(post_ids)})
+                WHERE p.id = ANY(CAST(:ids AS bigint[])) AND p.deleted_at IS NULL"""), {"ids": list(post_ids)})
             return [r[0] for r in rows]
 
     def get_topic_ids(self, post_id):

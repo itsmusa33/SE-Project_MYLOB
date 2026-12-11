@@ -15,7 +15,7 @@ class PostgresSeenPostRepository(SeenPostRepository):
         with self._engine.begin() as conn:
             rows = conn.execute(text("""
                 SELECT post_id FROM seen_posts
-                WHERE user_id = :u AND post_id = ANY(:ids) AND seen_at >= :since"""),
+                WHERE user_id = :u AND post_id = ANY(CAST(:ids AS bigint[])) AND seen_at >= :since"""),
                 {"u": user_id, "ids": list(post_ids), "since": since})
             return frozenset(r[0] for r in rows)
 

@@ -65,6 +65,6 @@ class PostgresTopicRepository(TopicRepository):
         if not topic_ids:
             return frozenset()
         with self._engine.begin() as conn:
-            rows = conn.execute(text("SELECT id FROM topics WHERE is_active AND id = ANY(:ids)"),
+            rows = conn.execute(text("SELECT id FROM topics WHERE is_active AND id = ANY(CAST(:ids AS integer[]))"),
                                 {"ids": sorted(topic_ids)})
             return frozenset(r[0] for r in rows)
