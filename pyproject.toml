@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mylob-feed"
+version = "0.1.0"
+description = "MYLOB interest-based personalized feed (SE-200)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.1",
+    "pyjwt>=2.7",
+    "pydantic>=2.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "import-linter>=2.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+
+# NFR-04: the domain package must stay framework-free. `lint-imports` enforces it;
+# tests/test_architecture.py checks the same rule without extra tooling.
+[tool.importlinter]
+root_package = "mylob"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Domain is framework-free (NFR-04)"
+type = "forbidden"
+source_modules = ["mylob.domain"]
+forbidden_modules = [
+    "fastapi", "starlette", "pydantic", "sqlalchemy", "psycopg", "jwt", "uvicorn",
+    "mylob.application", "mylob.infrastructure", "mylob.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture (inward dependencies only)"
+type = "layers"
+layers = ["mylob.api | mylob.infrastructure", "mylob.application", "mylob.domain"]

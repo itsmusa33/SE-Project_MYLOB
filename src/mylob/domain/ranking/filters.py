@@ -1,0 +1,137 @@
+"""Stage 3: re-ranking filters (Pipes and Filters). Each filter: FeedState -> FeedState."""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections import deque
+from dataclasses import replace
+from datetime import timedelta
+
+from ..model.enums import CandidateSource, FeedMode, HubCategory
+from ..model.values import FeedState, ScoreBreakdown, ScoredPost
+from ..ports.repositories import PostRepository, SeenPostRepository, TrendingRepository
+
+
+class FeedFilter(ABC):
+    @abstractmethod
+    def apply(self, state: FeedState) -> FeedState: ...
+
+
+class SeenPostFilter(FeedFilter):
+    """FR-17: drop posts seen within the window. E7: if that would empty the feed,
+    keep them and flag the result as recycled instead of returning nothing."""
+
+    def __init__(self, seen_repo: SeenPostRepository, window_days: int = 7) -> None:
+        self._seen = seen_repo
+        self._window_days = window_days
+
+    def apply(self, state: FeedState) -> FeedState:
+        if not state.posts:
+            return state
+        since = state.request.now - timedelta(days=self._window_days)
+        ids = [p.candidate.post_id for p in state.posts]
+        seen = self._seen.filter_seen(state.request.user_id, ids, since)
+        unseen = tuple(p for p in state.posts if p.candidate.post_id not in seen)
+        if unseen:
+            return replace(state, posts=unseen)
+        return replace(state, recycled=True)
+
+
+class AuthorDiversityFilter(FeedFilter):
+    """FR-19: at most `max_per_20` posts per author in each window of `limit` posts
+    (scaled proportionally for other page sizes, minimum 1). Surplus posts are
+    deferred to later windows, never dropped. The cap relaxes at the tail when no
+    other authors remain."""
+
+    def __init__(self, max_per_20: int = 3) -> None:
+        self._max_per_20 = max_per_20
+
+    def apply(self, state: FeedState) -> FeedState:
+        window = max(1, state.request.limit)
+        cap = max(1, int(self._max_per_20 * window / 20 + 0.5))
+        pending = deque(state.posts)
+        out: list[ScoredPost] = []
+        while pending:
+            counts: dict[int, int] = {}
+            chunk: list[ScoredPost] = []
+            deferred: list[ScoredPost] = []
+            while pending and len(chunk) < window:
+                post = pending.popleft()
+                author = post.candidate.author_id
+                if counts.get(author, 0) < cap:
+                    counts[author] = counts.get(author, 0) + 1
+                    chunk.append(post)
+                else:
+                    deferred.append(post)
+            if not pending and deferred and len(chunk) < window:
+                chunk.extend(deferred)  # relax rather than drop
+                deferred = []
+            pending.extendleft(reversed(deferred))
+            out.extend(chunk)
+        return replace(state, posts=tuple(out))
+
+
+class CategoryDiversityFilter(FeedFilter):
+    """FR-18: no more than `max_consecutive` adjacent posts from the same hub.
+    Pulls the earliest later post that fits; relaxes when none does (E9)."""
+
+    def __init__(self, max_consecutive: int = 2) -> None:
+        self._max = max_consecutive
+
+    def apply(self, state: FeedState) -> FeedState:
+        pending = list(state.posts)
+        out: list[ScoredPost] = []
+        while pending:
+            idx = next((i for i, p in enumerate(pending) if self._allowed(out, p)), 0)
+            out.append(pending.pop(idx))
+        return replace(state, posts=tuple(out))
+
+    def _allowed(self, out: list[ScoredPost], post: ScoredPost) -> bool:
+        if len(out) < self._max:
+            return True
+        hub = post.candidate.hub_category
+        return not all(p.candidate.hub_category == hub for p in out[-self._max:])
+
+
+class ColdStartFallbackFilter(FeedFilter):
+    """FR-20: cold-start users (and any user whose feed would be empty) get trending
+    posts blended with the newest post(s) of every hub, interleaved round-robin
+    across hubs. A no-op for everyone else."""
+
+    def __init__(
+        self, post_repo: PostRepository, trending_repo: TrendingRepository,
+        per_hub: int = 5, trending_limit: int = 50,
+    ) -> None:
+        self._posts = post_repo
+        self._trending = trending_repo
+        self._per_hub = per_hub
+        self._trending_limit = trending_limit
+
+    def apply(self, state: FeedState) -> FeedState:
+        req = state.request
+        if not (req.profile.is_cold_start() or not state.posts):
+            return state
+
+        pool: list[ScoredPost] = list(state.posts)
+        known = {p.candidate.post_id for p in pool}
+        extra = list(self._posts.find_newest_per_hub(req.user_id, self._per_hub))
+        if not pool:
+            extra = list(self._trending.top(self._trending_limit, req.hub_filter)) + extra
+        for c in extra:
+            if c.post_id in known or c.author_id == req.user_id:
+                continue
+            if req.hub_filter and c.hub_category != req.hub_filter:
+                continue
+            known.add(c.post_id)
+            pool.append(ScoredPost(c.with_sources({CandidateSource.FALLBACK}), ScoreBreakdown.zero()))
+
+        groups: dict[HubCategory, list[ScoredPost]] = {h: [] for h in HubCategory}
+        for p in pool:
+            groups[p.candidate.hub_category].append(p)
+        blended: list[ScoredPost] = []
+        depth = 0
+        while any(depth < len(g) for g in groups.values()):
+            for hub in HubCategory:
+                if depth < len(groups[hub]):
+                    blended.append(groups[hub][depth])
+            depth += 1
+        return replace(state, posts=tuple(blended), mode=FeedMode.COLD_START)
