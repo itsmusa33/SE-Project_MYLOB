@@ -23,7 +23,7 @@ class PostgresUserInterestRepository(UserInterestRepository):
         with self._engine.begin() as conn:       # one transaction: all or nothing
             conn.execute(text("""
                 UPDATE user_interests SET is_explicit = false, affinity = 0, updated_at = now()
-                WHERE user_id = :u AND is_explicit AND NOT (topic_id = ANY(:ids))"""),
+                WHERE user_id = :u AND is_explicit AND NOT (topic_id = ANY(CAST(:ids AS integer[])))"""),
                 {"u": user_id, "ids": ids})
             conn.execute(text("""
                 INSERT INTO user_interests (user_id, topic_id, affinity, is_explicit)

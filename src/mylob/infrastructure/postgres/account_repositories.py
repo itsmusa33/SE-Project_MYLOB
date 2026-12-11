@@ -28,7 +28,9 @@ class PostgresUserRepository(UserRepository):
                     {"e": email, "u": username, "d": display_name, "h": password_hash}).one()
                 return _account(row)
         except IntegrityError as exc:           # unique(lower(email)) / unique(lower(username))
-            raise DuplicateAccountError() from exc
+            if getattr(exc.orig, "sqlstate", None) == "23505":
+                raise DuplicateAccountError() from exc
+            raise
 
     def get_by_email(self, email) -> Optional[UserAccount]:
         with self._engine.begin() as conn:

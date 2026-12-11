@@ -35,6 +35,8 @@ class PostgresPostRepository(PostRepository):
         return "AND p.hub_category = CAST(:hub AS hub_category)"
 
     def find_by_followed_authors(self, user_id, author_ids, since, limit, hub_filter):
+        if not author_ids:
+            return []
         params = {"user_id": user_id, "author_ids": list(author_ids), "since": since, "limit": limit}
         hub = self._hub_clause(hub_filter, params)
         return self._candidates(f"""
@@ -42,9 +44,11 @@ class PostgresPostRepository(PostRepository):
             FROM posts p {ACTIVE_AUTHOR_JOIN}
             WHERE p.author_id = ANY(:author_ids) AND p.author_id <> :user_id
               AND p.deleted_at IS NULL AND p.created_at >= :since {hub}
-            ORDER BY p.created_at DESC LIMIT :limit""", params)
+            ORDER BY p.created_at DESC, p.id DESC LIMIT :limit""", params)
 
     def find_by_topics(self, user_id, topic_ids, since, limit, hub_filter):
+        if not topic_ids:
+            return []
         params = {"user_id": user_id, "topic_ids": list(topic_ids), "since": since, "limit": limit}
         hub = self._hub_clause(hub_filter, params)
         return self._candidates(f"""
@@ -53,7 +57,7 @@ class PostgresPostRepository(PostRepository):
             WHERE p.deleted_at IS NULL AND p.author_id <> :user_id AND p.created_at >= :since {hub}
               AND EXISTS (SELECT 1 FROM post_topics pt
                           WHERE pt.post_id = p.id AND pt.topic_id = ANY(:topic_ids))
-            ORDER BY p.created_at DESC LIMIT :limit""", params)
+            ORDER BY p.created_at DESC, p.id DESC LIMIT :limit""", params)
 
     def find_by_ids(self, post_ids):
         if not post_ids:
@@ -69,7 +73,7 @@ class PostgresPostRepository(PostRepository):
                 SELECT {CANDIDATE_COLUMNS}
                 FROM posts p {ACTIVE_AUTHOR_JOIN}
                 WHERE p.hub_category = h.hub AND p.deleted_at IS NULL AND p.author_id <> :user_id
-                ORDER BY p.created_at DESC LIMIT :per_hub
+                ORDER BY p.created_at DESC, p.id DESC LIMIT :per_hub
             ) AS x""", {"user_id": user_id, "per_hub": per_hub})
 
     def filter_active_ids(self, post_ids):
