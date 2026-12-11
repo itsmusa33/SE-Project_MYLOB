@@ -1,6 +1,6 @@
 # MYLOB Personalized Feed (SE-200)
 
-Modular monolith, Layered/Clean architecture. FastAPI + PostgreSQL.
+Modular monolith, Layered/Clean architecture. FastAPI + PostgreSQL 16.
 
 ```
 src/mylob/
@@ -8,32 +8,40 @@ src/mylob/
   application/     FeedService, UserService, EventBus + observers, factory, cache, config
   infrastructure/  PostgreSQL adapters (SQLAlchemy Core, explicit parameterised SQL)
   api/             FastAPI app, routers, JWT, settings, composition root (container.py)
-db/schema.sql      DDL, indexes, sample topics
-tests/             unittest/pytest; in-memory repository fakes in tests/support
+db/schema.sql      DDL, indexes, triggers, sample topics
+db/seed_demo.sql   Deterministic D2 seed (5,000 users, 50,000 posts)
+loadtest/          Locust 50-user mixed workload (80% GET /feed, 20% POST /interactions)
+tests/             Unit, architecture, Postgres integration, and FastAPI API tests
 ```
 
 ## Run
-```
+```bash
 docker compose up -d db
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env            # then export the variables
 uvicorn --factory mylob.api.app:app_factory --reload
 ```
-Docs at http://localhost:8000/docs. Tests: `pytest` (or `PYTHONPATH=src python -m unittest discover -s tests -t .`).
-Architecture rule check: `lint-imports`.
+Docs at http://localhost:8000/docs.
+
+Tests:
+- Unit + architecture tests (no DB required; integration/API tests auto-skip): `pytest -v`
+- Full suite against PostgreSQL: `MYLOB_TEST_DATABASE_URL=postgresql+psycopg://mylob:mylob@localhost:5432/mylob_test pytest -v`
+- Architecture rule check: `lint-imports`
+- D2 seed & load test: `make seed`, `make run`, `make loadtest` (install `locust` in `.venv`)
 
 ## Verification status (honest)
 | Area | Status |
 |---|---|
-| domain, application (ranking, filters, observers, event bus, services) | 78 tests passing against in-memory repositories |
-| JWT, settings, architecture rules (NFR-04) | tested |
-| `infrastructure/postgres/*` SQL | written, compiled, **never run against a real PostgreSQL** |
-| `api/*` FastAPI layer | written, compiled, **never executed** (FastAPI not installed where it was written) |
-| Load test, EXPLAIN checks, seed data | **not done** |
+| domain, application (ranking, filters, observers, event bus, services) | **71 unit/perf tests passing** against in-memory fakes |
+| JWT, settings, architecture rules (NFR-04 / NFR-05) | **7 tests passing** + `lint-imports` (**2 kept, 0 broken**) |
+| `infrastructure/postgres/*` SQL | **10 integration tests passing** against PostgreSQL 16.8 |
+| `api/*` FastAPI layer | **7 end-to-end API tests passing** against PostgreSQL 16.8 (`EventBus` started & drained) |
+| Seed data & `EXPLAIN (ANALYZE, BUFFERS)` (NFR-03) | **Verified** on 5k users / 50k posts (`75 MB` seeded, `120 MB` post-load; index scans confirmed) |
+| Load test (50 users, 5 min, 80/20 mix, NFR-01 / NFR-02) | **14,426 reqs, 0.00% errors**: `GET /feed` p50=22 ms, p95=150 ms (<300 ms); `POST /interactions` p50=5 ms, p95=63 ms (target <=50 ms; see `REPORT.md`) |
 
 ## Design notes
-- Filter order default: cold_start, seen, category, author (author cap is the final, hard per-page count).
+- Filter order default: `cold_start`, `seen`, `category`, `author` (author cap is the final, hard per-page count).
 - CLICK rate-cap (E14) is a debounce: a click only moves affinity if the same user had no CLICK on that post in the previous 10 minutes (skipped clicks extend the quiet period).
 - Page-1 requests recompute the feed and replace the cached snapshot, so older cursors become `cursor_expired`.
-- InteractionLogger must stay the first subscribed observer; it flags duplicate LIKE/BOOKMARK so counters never double count.
+- `InteractionLogger` must stay the first subscribed observer; it flags duplicate LIKE/BOOKMARK so counters never double count.
