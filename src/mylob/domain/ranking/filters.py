@@ -1,4 +1,4 @@
-"""Stage 3: re-ranking filters (Pipes and Filters). Each filter: FeedState -> FeedState."""
+"""Stage 3: re-ranking filters (Pipes and Filters: FR-12 to FR-15, NFR-04, NFR-05). Each filter: FeedState -> FeedState."""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -20,8 +20,10 @@ class FeedFilter(ABC):
 
 
 class SeenPostFilter(FeedFilter):
-    """FR-17: drop posts seen within the window. E7: if that would empty the feed,
-    keep them and flag the result as recycled instead of returning nothing."""
+    """FR-15, NFR-04: drop posts seen within the 7-day window. If all candidates
+    would be filtered out, keep them and flag `recycled=True`; if seen-post
+    storage fails, log and pass candidates through unchanged (degraded mode).
+    """
 
     def __init__(self, seen_repo: SeenPostRepository, window_days: int = 7) -> None:
         self._seen = seen_repo
@@ -77,8 +79,10 @@ class AuthorDiversityFilter(FeedFilter):
 
 
 class CategoryDiversityFilter(FeedFilter):
-    """FR-18: no more than `max_consecutive` adjacent posts from the same hub.
-    Pulls the earliest later post that fits; relaxes when none does (E9)."""
+    """FR-13: no more than `max_consecutive` adjacent posts from the same hub.
+    Pulls the earliest fitting post from later in the ranked list and relaxes
+    only when no post from another hub remains.
+    """
 
     def __init__(self, max_consecutive: int = 2) -> None:
         self._max = max_consecutive
@@ -99,9 +103,11 @@ class CategoryDiversityFilter(FeedFilter):
 
 
 class ColdStartFallbackFilter(FeedFilter):
-    """FR-20: cold-start users (and any user whose feed would be empty) get trending
-    posts blended with the newest post(s) of every hub, interleaved round-robin
-    across hubs. A no-op for everyone else."""
+    """FR-12, FR-14, NFR-04: cold-start users (and empty non-filtered feeds)
+    receive trending posts blended round-robin across hubs with the newest
+    posts from the last 14 days per hub. Preserves `mode='personalized'` when a
+    hub filter yields zero items; degrades gracefully if trending storage fails.
+    """
 
     def __init__(
         self, post_repo: PostRepository, trending_repo: TrendingRepository,

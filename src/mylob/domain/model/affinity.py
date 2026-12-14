@@ -1,4 +1,4 @@
-"""Interest affinity model (FR-04, FR-28, FR-29)."""
+"""Interest affinity model (FR-01, FR-19, FR-20)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -28,29 +28,31 @@ def _default_deltas() -> Mapping[InteractionType, float]:
 
 @dataclass(frozen=True)
 class AffinityPolicy:
-    """Rules for changing affinity. All values come from SRS v1.0."""
+    """Rules for changing and decaying affinity per SRS FR-01, FR-19, and FR-20."""
 
     deltas: Mapping[InteractionType, float] = field(default_factory=_default_deltas)
     seed_affinity: float = 0.6          # FR-01: explicit onboarding tags
-    daily_decay: float = 0.99           # FR-29
-    explicit_floor: float = 0.3         # FR-29: explicit tags never decay below this
-    click_cooldown_seconds: int = 600   # E14: one CLICK affinity update / 10 minutes
+    daily_decay: float = 0.99           # FR-20: daily decay factor (0.99^N)
+    explicit_floor: float = 0.3         # FR-01 / FR-20: explicit tags never decay below 0.3
+    click_cooldown_seconds: int = 600   # FR-19: one CLICK affinity update per 10 minutes
 
     def delta_for(self, interaction_type: InteractionType) -> float:
+        """FR-19: affinity increment for the interaction type (0.0 for IMPRESSION)."""
         return self.deltas.get(interaction_type, 0.0)  # IMPRESSION -> 0.0
 
     def clamp(self, value: float) -> float:
-        """Clamp to [0.0, 1.0] (FR-04) and round to the DB precision NUMERIC(4,3)."""
+        """Clamp affinity to [0.0, 1.0] (FR-20) and round to DB precision NUMERIC(4,3)."""
         return round(min(1.0, max(0.0, value)), 3)
 
     def decayed(self, value: float, days: float, is_explicit: bool) -> float:
+        """FR-20 / FR-01: apply 0.99^days decay while preserving the 0.3 explicit floor."""
         result = value * (self.daily_decay ** max(days, 0.0))
         if is_explicit:
             result = max(result, min(value, self.explicit_floor))
         return result
 
     def current(self, interest: UserInterest, now: datetime) -> float:
-        """Lazily decayed affinity at `now` using N = full days since last_updated (FR-20)."""
+        """FR-20: lazily decayed affinity at `now` using N = integer full days since updated_at."""
         full_days = max(0, int((now - interest.updated_at).total_seconds() // 86400))
         return self.clamp(self.decayed(interest.affinity, full_days, interest.is_explicit))
 
