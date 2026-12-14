@@ -5,7 +5,7 @@ DB_URL ?= postgresql+psycopg://mylob:mylob@localhost:5432/mylob
 TEST_DB_URL ?= postgresql+psycopg://mylob:mylob@localhost:5432/mylob_test
 PSQL_URL ?= postgresql://mylob:mylob@localhost:5432/mylob
 
-.PHONY: setup db test lint seed run loadtest
+.PHONY: setup db test lint seed run loadtest frontend-setup frontend
 
 setup:
 	$(PYTHON) -m venv $(VENV)
@@ -29,3 +29,9 @@ run:
 
 loadtest:
 	$(BIN)/locust -f loadtest/locustfile.py --headless -u 50 -r 10 -t 5m --host http://127.0.0.1:8000 --only-summary
+
+frontend-setup:
+	cd frontend && npm install
+
+frontend:
+	cd frontend && npm run dev
