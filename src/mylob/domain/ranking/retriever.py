@@ -12,6 +12,11 @@ logger = logging.getLogger(__name__)
 
 
 class CandidateRetriever:
+    """FR-06, NFR-04: stage-1 candidate retriever pulling followed-author,
+    topic-affinity, and 72h trending candidates while degrading gracefully on
+    trending storage errors.
+    """
+
     def __init__(
         self, post_repo: PostRepository, trending_repo: TrendingRepository,
         limits: CandidateLimits | None = None,
@@ -21,6 +26,10 @@ class CandidateRetriever:
         self._limits = limits or CandidateLimits()
 
     def retrieve(self, request: FeedRequest) -> list[PostCandidate]:
+        """Fetch candidates within the 30-day window across followed authors,
+        positive-affinity topics, and trending, excluding own posts and
+        capping at 500 in priority order (FR-06, NFR-04).
+        """
         lim = self._limits
         since = request.now - timedelta(days=lim.window_days)
         profile = request.profile

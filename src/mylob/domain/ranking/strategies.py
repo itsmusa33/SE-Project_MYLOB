@@ -1,4 +1,4 @@
-"""Strategy pattern: swappable ranking algorithms (FR-14, NFR-06).
+"""Strategy pattern: swappable ranking algorithms (FR-07, FR-08, NFR-05).
 
 Every component is normalised to [0, 1] so the weights are directly comparable.
 """
@@ -11,7 +11,7 @@ from ..model.values import PostCandidate, ScoreBreakdown, ScoringContext, Scorin
 
 
 def recency_component(candidate: PostCandidate, ctx: ScoringContext, half_life_hours: float) -> float:
-    """0.5 ** (age_hours / half_life). O(1)."""
+    """FR-08: exponential time decay 0.5 ** (age_hours / half_life) with 48h default half-life. O(1)."""
     age_hours = max((ctx.now - candidate.created_at).total_seconds() / 3600.0, 0.0)
     return 0.5 ** (age_hours / half_life_hours)
 
@@ -25,7 +25,7 @@ class RankingStrategy(ABC):
 
 
 class WeightedLinearStrategy(RankingStrategy):
-    """Score = w1*Interest + w2*Recency + w3*Engagement + w4*FollowAffinity."""
+    """FR-07, FR-08: Score = w1*Interest + w2*Recency + w3*Engagement + w4*FollowAffinity."""
 
     def __init__(self, weights: ScoringWeights | None = None, half_life_hours: float = 48.0) -> None:
         if half_life_hours <= 0:
@@ -50,7 +50,7 @@ class WeightedLinearStrategy(RankingStrategy):
 
     @staticmethod
     def _interest_match(candidate: PostCandidate, ctx: ScoringContext) -> float:
-        """Average affinity over the post's tags; 0 when the post has no tags (E5)."""
+        """FR-08: average affinity over the post's topic tags; 0.0 when the post has no tags."""
         if not candidate.tag_ids:
             return 0.0
         total = sum(ctx.profile.affinities.affinity_for(t) for t in candidate.tag_ids)
@@ -58,7 +58,7 @@ class WeightedLinearStrategy(RankingStrategy):
 
     @staticmethod
     def _engagement(candidate: PostCandidate, ctx: ScoringContext) -> float:
-        """ln(1+raw) / ln(1+E_max); 0 when no candidate has engagement (E11)."""
+        """FR-08: log-damped engagement ln(1+raw) / ln(1+E_max); 0.0 when max engagement is 0."""
         if ctx.max_engagement <= 0:
             return 0.0
         value = math.log1p(candidate.engagement_raw) / math.log1p(ctx.max_engagement)
@@ -66,6 +66,7 @@ class WeightedLinearStrategy(RankingStrategy):
 
     @staticmethod
     def _follow_affinity(candidate: PostCandidate, ctx: ScoringContext) -> float:
+        """FR-08: binary 1.0 when candidate author is followed by the viewer, else 0.0."""
         return 1.0 if candidate.author_id in ctx.profile.followee_ids else 0.0
 
 
