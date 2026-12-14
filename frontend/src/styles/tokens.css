@@ -1,0 +1,74 @@
+:root {
+  /* Archival paper palette: 85%+ calm neutral, one restrained accent */
+  --bg-canvas: #faf9f5;
+  --bg-subtle: #f2f0e9;
+  --bg-surface: #ffffff;
+
+  --ink-primary: #161614;
+  --ink-secondary: #57554e;
+  --ink-muted: #8a867c;
+
+  --border-hairline: #e2dfd7;
+  --border-strong: #c9c4b8;
+
+  /* Editorial vermilion accent */
+  --accent: #b83b24;
+  --accent-hover: #962d1a;
+  --accent-tint: #faf0ed;
+
+  /* Semantic ink */
+  --ok-ink: #246b45;
+  --ok-bg: #eef5f1;
+  --warn-ink: #8c6214;
+  --warn-bg: #fbf6eb;
+  --err-ink: #9f2218;
+  --err-bg: #fdf1ef;
+
+  /* Typography */
+  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Motion */
+  --ease-ui: 150ms ease;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

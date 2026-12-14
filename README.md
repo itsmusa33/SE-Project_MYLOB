@@ -11,6 +11,7 @@ src/mylob/
 db/schema.sql      DDL, indexes, triggers, sample topics
 db/seed_demo.sql   Deterministic D2 seed (5,000 users, 50,000 posts)
 loadtest/          Locust 50-user mixed workload (80% GET /feed, 20% POST /interactions)
+frontend/          Optional React + TypeScript + Vite demo client (http://localhost:3000)
 tests/             Unit, architecture, Postgres integration, and FastAPI API tests
 ```
 
@@ -23,6 +24,12 @@ cp .env.example .env            # then export the variables
 uvicorn --factory mylob.api.app:app_factory --reload
 ```
 Docs at http://localhost:8000/docs.
+
+Optional React demo client (proxies `/api` and `/health` to `http://127.0.0.1:8000`):
+```bash
+cd frontend && npm install && npm run dev
+```
+Open http://localhost:3000.
 
 Tests:
 - Unit + architecture tests (no DB required; integration/API tests auto-skip): `pytest -v`
