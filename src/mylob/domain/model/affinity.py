@@ -50,9 +50,9 @@ class AffinityPolicy:
         return result
 
     def current(self, interest: UserInterest, now: datetime) -> float:
-        """Lazily decayed affinity at `now` (no nightly job needed)."""
-        days = (now - interest.updated_at).total_seconds() / 86400.0
-        return self.clamp(self.decayed(interest.affinity, days, interest.is_explicit))
+        """Lazily decayed affinity at `now` using N = full days since last_updated (FR-20)."""
+        full_days = max(0, int((now - interest.updated_at).total_seconds() // 86400))
+        return self.clamp(self.decayed(interest.affinity, full_days, interest.is_explicit))
 
 
 @dataclass(frozen=True)

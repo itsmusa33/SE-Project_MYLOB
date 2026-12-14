@@ -27,16 +27,17 @@ class PostgresUserInterestRepository(UserInterestRepository):
         ids = sorted(topic_ids)
         with self._engine.begin() as conn:       # one transaction: all or nothing
             conn.execute(text("""
-                UPDATE user_interests SET is_explicit = false, affinity = 0, updated_at = now()
+                UPDATE user_interests SET is_explicit = false
                 WHERE user_id = :u AND is_explicit AND NOT (topic_id = ANY(CAST(:ids AS integer[])))"""),
                 {"u": user_id, "ids": ids})
-            conn.execute(text("""
-                INSERT INTO user_interests (user_id, topic_id, affinity, is_explicit)
-                SELECT :u, t, :seed, true FROM unnest(CAST(:ids AS integer[])) AS t
-                ON CONFLICT (user_id, topic_id) DO UPDATE
-                SET is_explicit = true,
-                    affinity = GREATEST(user_interests.affinity, EXCLUDED.affinity),
-                    updated_at = now()"""), {"u": user_id, "ids": ids, "seed": seed_affinity})
+            if ids:
+                conn.execute(text("""
+                    INSERT INTO user_interests (user_id, topic_id, affinity, is_explicit)
+                    SELECT :u, t, :seed, true FROM unnest(CAST(:ids AS integer[])) AS t
+                    ON CONFLICT (user_id, topic_id) DO UPDATE
+                    SET is_explicit = true,
+                        affinity = GREATEST(user_interests.affinity, EXCLUDED.affinity),
+                        updated_at = now()"""), {"u": user_id, "ids": ids, "seed": seed_affinity})
 
     def save_affinity(self, user_id, topic_id, affinity, touched_at):
         with self._engine.begin() as conn:

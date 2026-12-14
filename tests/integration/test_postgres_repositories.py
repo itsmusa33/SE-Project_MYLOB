@@ -198,43 +198,46 @@ class TestPostgresPostRepository:
         alice = _create_user(user_repo, 2)
         ghost = _create_user(user_repo, 3)
 
-        p1 = post_repo.add(NewPost(alice, HubCategory.PROJECTS, "P1", "B", frozenset({1})))
-        p2 = post_repo.add(NewPost(alice, HubCategory.PROJECTS, "P2", "B", frozenset({1})))
-        p3 = post_repo.add(NewPost(alice, HubCategory.PROJECTS, "P3", "B", frozenset({1})))
-        c1 = post_repo.add(NewPost(alice, HubCategory.COURSES, "C1", "B", frozenset({2})))
-        own = post_repo.add(NewPost(me, HubCategory.GROUPS, "Own", "B", frozenset({2})))
-        ghost_post = post_repo.add(NewPost(ghost, HubCategory.GROUPS, "Ghost", "B", frozenset({2})))
+        p1 = post_repo.add(NewPost(alice, HubCategory.PROJECTS, "P1", "B", frozenset({1}))).id
+        p2 = post_repo.add(NewPost(alice, HubCategory.PROJECTS, "P2", "B", frozenset({1}))).id
+        p3 = post_repo.add(NewPost(alice, HubCategory.PROJECTS, "P3", "B", frozenset({1}))).id
+        p_stale = post_repo.add(NewPost(alice, HubCategory.COURSES, "Old Course", "B", frozenset({2}))).id
+        c1 = post_repo.add(NewPost(alice, HubCategory.COURSES, "C1", "B", frozenset({2}))).id
+        own = post_repo.add(NewPost(me, HubCategory.GROUPS, "Own", "B", frozenset({2}))).id
+        ghost_post = post_repo.add(NewPost(ghost, HubCategory.GROUPS, "Ghost", "B", frozenset({2}))).id
         _soft_delete_user(clean_db, ghost)
 
         now = datetime.now(timezone.utc)
-        _set_post_created_at(clean_db, p1.id, now - timedelta(hours=3))
-        _set_post_created_at(clean_db, p2.id, now - timedelta(hours=2))
-        _set_post_created_at(clean_db, p3.id, now - timedelta(hours=1))
+        _set_post_created_at(clean_db, p1, now - timedelta(hours=3))
+        _set_post_created_at(clean_db, p2, now - timedelta(hours=2))
+        _set_post_created_at(clean_db, p3, now - timedelta(hours=1))
+        _set_post_created_at(clean_db, p_stale, now - timedelta(days=20))
 
         newest = post_repo.find_newest_per_hub(me, per_hub=2)
         newest_ids = [p.post_id for p in newest]
-        assert p3.id in newest_ids and p2.id in newest_ids
-        assert p1.id not in newest_ids
-        assert c1.id in newest_ids
-        assert own.id not in newest_ids
-        assert ghost_post.id not in newest_ids
+        assert p3 in newest_ids and p2 in newest_ids
+        assert p1 not in newest_ids
+        assert p_stale not in newest_ids
+        assert c1 in newest_ids
+        assert own not in newest_ids
+        assert ghost_post not in newest_ids
 
-        post_repo.adjust_counter(p3.id, InteractionType.LIKE, 2)
-        post_repo.adjust_counter(p3.id, InteractionType.COMMENT, 1)
-        post_repo.adjust_counter(p3.id, InteractionType.BOOKMARK, 1)
-        post_repo.adjust_counter(p3.id, InteractionType.LIKE, -10)  # floored at 0
+        post_repo.adjust_counter(p3, InteractionType.LIKE, 2)
+        post_repo.adjust_counter(p3, InteractionType.COMMENT, 1)
+        post_repo.adjust_counter(p3, InteractionType.BOOKMARK, 1)
+        post_repo.adjust_counter(p3, InteractionType.LIKE, -10)  # floored at 0
 
-        loaded = post_repo.find_by_ids([p3.id])[0]
+        loaded = post_repo.find_by_ids([p3])[0]
         assert loaded.like_count == 0
         assert loaded.comment_count == 1
         assert loaded.bookmark_count == 1
         assert loaded.engagement_raw == 5  # 0 + 2*1 + 3*1
         with clean_db.begin() as conn:
             db_raw = conn.execute(
-                text("SELECT engagement_raw FROM posts WHERE id = :id"), {"id": p3.id}
+                text("SELECT engagement_raw FROM posts WHERE id = :id"), {"id": p3}
             ).scalar_one()
         assert db_raw == 5
-        assert post_repo.get_topic_ids(p3.id) == frozenset({1})
+        assert post_repo.get_topic_ids(p3) == frozenset({1})
 
 
 class TestPostgresUserInterestRepository:
@@ -258,10 +261,10 @@ class TestPostgresUserInterestRepository:
         assert by_topic[3].affinity == pytest.approx(0.85)
         assert by_topic[3].is_explicit is True
 
-        # Remove topic 1 -> reset to 0.0 and is_explicit=False
+        # Remove topic 1 -> preserves affinity (0.6) with is_explicit=False so it may decay (FR-01)
         interest_repo.replace_explicit(u, frozenset({2, 3, 4}), 0.6)
         by_topic = {i.topic_id: i for i in interest_repo.get_interests(u)}
-        assert by_topic[1].affinity == 0.0
+        assert by_topic[1].affinity == pytest.approx(0.6)
         assert by_topic[1].is_explicit is False
         assert by_topic[4].affinity == pytest.approx(0.6)
         assert by_topic[4].is_explicit is True
@@ -272,10 +275,11 @@ class TestPostgresUserInterestRepository:
         assert by_topic[2].is_explicit is True
         assert by_topic[2].affinity == pytest.approx(0.72)
 
-        # Empty replace_explicit must not crash SQL array cast
+        # Empty replace_explicit must not crash SQL array cast and preserves affinities
         interest_repo.replace_explicit(u, frozenset(), 0.6)
         by_topic = {i.topic_id: i for i in interest_repo.get_interests(u)}
-        assert all(not i.is_explicit and i.affinity == 0.0 for i in by_topic.values())
+        assert all(not i.is_explicit for i in by_topic.values())
+        assert by_topic[2].affinity == pytest.approx(0.72)
 
 
 class TestPostgresInteractionSeenAndTrendingRepositories:

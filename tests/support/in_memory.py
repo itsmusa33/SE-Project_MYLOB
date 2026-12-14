@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from mylob.domain.model.affinity import UserInterest
@@ -100,10 +100,16 @@ class MemPostRepository(ports.PostRepository):
         return [self.s.candidate(p) for p in self.s.active_posts() if p.id in set(post_ids)]
 
     def find_newest_per_hub(self, user_id, per_hub):
+        cutoff = NOW - timedelta(days=14)
         out = []
         for hub in HubCategory:
-            rows = sorted((p for p in self.s.active_posts() if p.hub == hub and p.author_id != user_id),
-                          key=lambda p: (p.created_at, p.id), reverse=True)
+            rows = sorted(
+                (
+                    p for p in self.s.active_posts()
+                    if p.hub == hub and p.author_id != user_id and p.created_at >= cutoff
+                ),
+                key=lambda p: (p.created_at, p.id), reverse=True,
+            )
             out += [self.s.candidate(p) for p in rows[:per_hub]]
         return out
 
@@ -136,7 +142,7 @@ class MemUserInterestRepository(ports.UserInterestRepository):
         now = NOW
         for (u, t), i in list(self.s.interests.items()):
             if u == user_id and i.is_explicit and t not in topic_ids:
-                self.s.interests[(u, t)] = UserInterest(u, t, 0.0, False, now)
+                self.s.interests[(u, t)] = UserInterest(u, t, i.affinity, False, i.updated_at)
         for t in topic_ids:
             old = self.s.interests.get((user_id, t))
             aff = max(old.affinity, seed_affinity) if old else seed_affinity
@@ -181,8 +187,12 @@ class MemTrendingRepository(ports.TrendingRepository):
         return [self.s.candidate(p) for p in rows[:limit]]
 
     def refresh(self, window_hours, top_n):
-        rows = sorted(self.s.active_posts(), key=lambda p: p.likes + 2 * p.comments + 3 * p.bookmarks,
-                      reverse=True)
+        cutoff = NOW - timedelta(hours=window_hours)
+        rows = sorted(
+            (p for p in self.s.active_posts() if p.created_at >= cutoff),
+            key=lambda p: (p.likes + 2 * p.comments + 3 * p.bookmarks, p.created_at, p.id),
+            reverse=True,
+        )
         self.s.trending = [p.id for p in rows[:top_n]]
 
 

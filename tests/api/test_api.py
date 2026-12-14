@@ -135,12 +135,17 @@ class TestOnboardingFollowAndPosts:
             (3, 0.6),
         ]
 
+        # Subsequent edit accepts 0..10 topics (FR-01)
+        cleared = client.put("/api/v1/users/me/interests", json={"topic_ids": []}, headers=hdr)
+        assert cleared.status_code == 200
+        assert cleared.json() == []
+
     def test_follow_idempotent_and_self_follow_422_FR05(self, client: TestClient) -> None:
         uid_a, hdr_a = _register_and_login(client, 1)
         uid_b, _ = _register_and_login(client, 2)
 
         assert client.post(f"/api/v1/users/{uid_a}/follow", headers=hdr_a).status_code == 422
-        assert client.post("/api/v1/users/999999/follow", headers=hdr_a).status_code == 404
+        assert client.post("/api/v1/users/999999/follow", headers=hdr_a).status_code == 422
 
         assert client.post(f"/api/v1/users/{uid_b}/follow", headers=hdr_a).json() == {"following": True}
         assert client.post(f"/api/v1/users/{uid_b}/follow", headers=hdr_a).json() == {"following": True}
@@ -250,7 +255,7 @@ class TestFeedAndInteractions:
         container.event_bus.drain()
 
         # Wait: clear seen_posts by using another reader for clean pagination check
-        _, hdr_pager = _register_and_login(client, 4)
+        pager_id, hdr_pager = _register_and_login(client, 4)
         assert (
             client.put("/api/v1/users/me/interests", json={"topic_ids": [1, 2, 3]}, headers=hdr_pager).status_code
             == 200
@@ -281,18 +286,22 @@ class TestFeedAndInteractions:
         assert expired_resp.json()["cursor_expired"] is True
         assert len(expired_resp.json()["items"]) > 0
 
-        # Debug=true returns score breakdown when allowed
-        dbg = client.get("/api/v1/feed?limit=5&debug=true", headers=hdr_pager)
+        # Non-admin debug=true -> 403 in all environments (FR-17, FR-23)
+        assert client.get("/api/v1/feed?limit=5&debug=true", headers=hdr_pager).status_code == 403
+
+        # Admin JWT debug=true -> 200 with score breakdown even if allow_feed_debug=false
+        strict_client = make_client(allow_feed_debug=False)
+        admin_tok = strict_client.app.state.container.tokens.create_token(pager_id, role="admin")
+        dbg = strict_client.get(
+            "/api/v1/feed?limit=5&debug=true",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        )
         assert dbg.status_code == 200
         first_item = dbg.json()["items"][0]
         assert first_item["score"] is not None
         assert first_item["breakdown"] is not None
         assert first_item["sources"] is not None
-        container.event_bus.drain()
-
-        # Debug=true returns 403 when MYLOB_ALLOW_FEED_DEBUG=false (NFR-12)
-        strict_client = make_client(allow_feed_debug=False)
-        assert strict_client.get("/api/v1/feed?debug=true", headers=hdr_pager).status_code == 403
+        strict_client.app.state.container.event_bus.drain()
 
     def test_interactions_202_counters_affinity_and_duplicate_like_FR25_FR28_FR30_E14(
         self, client: TestClient, api_engine: Engine
@@ -314,11 +323,20 @@ class TestFeedAndInteractions:
         assert post_resp.status_code == 201
         post_id = post_resp.json()["id"]
 
-        # Invalid removal or unknown post
+        # Invalid removal or unknown post -> 422 (FR-18)
         assert (
             client.post(
                 "/api/v1/interactions",
                 json={"post_id": post_id, "type": "CLICK", "remove": True},
+                headers=hdr_user,
+            ).status_code
+            == 422
+        )
+        assert (
+            client.request(
+                "DELETE",
+                "/api/v1/interactions",
+                json={"post_id": post_id, "type": "CLICK"},
                 headers=hdr_user,
             ).status_code
             == 422
@@ -329,7 +347,7 @@ class TestFeedAndInteractions:
                 json={"post_id": 999999, "type": "LIKE"},
                 headers=hdr_user,
             ).status_code
-            == 404
+            == 422
         )
 
         # Duplicate LIKE returns 202, but counts only once in DB counters and affinity
@@ -349,10 +367,11 @@ class TestFeedAndInteractions:
         assert likes == 1
         assert [(r.topic_id, float(r.affinity)) for r in affs] == [(1, 0.05), (2, 0.05)]
 
-        # Remove LIKE decrements counter back to 0
-        r3 = client.post(
+        # DELETE /interactions removes LIKE and decrements counter back to 0 (FR-18)
+        r3 = client.request(
+            "DELETE",
             "/api/v1/interactions",
-            json={"post_id": post_id, "type": "LIKE", "remove": True},
+            json={"post_id": post_id, "type": "LIKE"},
             headers=hdr_user,
         )
         assert r3.status_code == 202

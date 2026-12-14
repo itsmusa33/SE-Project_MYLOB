@@ -1,11 +1,14 @@
-"""Stage 1: candidate generation (FR-10..FR-13)."""
+"""Stage 1: candidate generation (FR-06, FR-07, NFR-04)."""
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 from ..model.enums import CandidateSource
 from ..model.values import CandidateLimits, FeedRequest, PostCandidate
 from ..ports.repositories import PostRepository, TrendingRepository
+
+logger = logging.getLogger(__name__)
 
 
 class CandidateRetriever:
@@ -33,43 +36,49 @@ class CandidateRetriever:
             interest = self._posts.find_by_topics(
                 request.user_id, topics, since, lim.interest_limit, request.hub_filter)
 
-        trending = self._trending.top(lim.trending_limit, request.hub_filter)
+        try:
+            trending = self._trending.top(lim.trending_limit, request.hub_filter)
+        except Exception:  # noqa: BLE001 - NFR-04: feed stays 200 when trending storage fails
+            logger.warning("trending lookup failed; continuing without trending", exc_info=True)
+            trending = []
         return self._merge(request.user_id, followed, interest, trending)
 
     def _merge(
         self, user_id: int, followed: list[PostCandidate], interest: list[PostCandidate],
         trending: list[PostCandidate],
     ) -> list[PostCandidate]:
-        """Deduplicate by post_id (FR-11), union the sources, enforce the total cap (FR-12).
-
-        When more than `total_cap` unique posts exist we take the three source lists
-        round-robin so no single source starves the others.
+        """Deduplicate by post_id, union sources, and keep at most `total_cap` in order:
+        followed, interest, trending, then newest first (FR-06).
         """
         by_id: dict[int, PostCandidate] = {}
-        queues: list[list[int]] = []
+        buckets: list[list[int]] = []
         for source, items in (
             (CandidateSource.FOLLOWED, followed),
             (CandidateSource.INTEREST, interest),
             (CandidateSource.TRENDING, trending),
         ):
-            queue: list[int] = []
-            for c in items:
+            ordered = sorted(
+                items,
+                key=lambda c: (c.created_at.timestamp(), c.post_id),
+                reverse=True,
+            )
+            bucket: list[int] = []
+            for c in ordered:
                 if c.author_id == user_id:
                     continue
                 existing = by_id.get(c.post_id)
                 if existing is None:
                     by_id[c.post_id] = c.with_sources({source})
-                    queue.append(c.post_id)
+                    bucket.append(c.post_id)
                 else:
                     by_id[c.post_id] = existing.with_sources({source})
-            queues.append(queue)
+            buckets.append(bucket)
 
         chosen: list[int] = []
         cap = self._limits.total_cap
-        depth = 0
-        while len(chosen) < cap and any(depth < len(q) for q in queues):
-            for q in queues:
-                if depth < len(q) and len(chosen) < cap:
-                    chosen.append(q[depth])
-            depth += 1
-        return [by_id[pid] for pid in chosen]
+        for bucket in buckets:
+            for pid in bucket:
+                if len(chosen) >= cap:
+                    return [by_id[i] for i in chosen]
+                chosen.append(pid)
+        return [by_id[i] for i in chosen]

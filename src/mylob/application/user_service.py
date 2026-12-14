@@ -12,7 +12,7 @@ from mylob.domain.ports.repositories import (
     DuplicateAccountError, FollowRepository, PostRepository, TopicRepository,
     UserInterestRepository, UserRepository,
 )
-from .errors import Conflict, NotFound, Unauthorized, ValidationFailed
+from .errors import Conflict, Unauthorized, ValidationFailed
 from .security import PasswordHasher
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -70,16 +70,27 @@ class UserService:
         unique = frozenset(topic_ids)
         if len(unique) != len(topic_ids):
             raise ValidationFailed("Duplicate topic ids")
-        if not MIN_INTERESTS <= len(unique) <= MAX_INTERESTS:
-            raise ValidationFailed(f"Select {MIN_INTERESTS} to {MAX_INTERESTS} interests")
-        if self._topics.active_ids_among(unique) != unique:
+        user = self._users.get_by_id(user_id)
+        min_required = 0 if (user is not None and user.onboarding_completed) else MIN_INTERESTS
+        if not min_required <= len(unique) <= MAX_INTERESTS:
+            raise ValidationFailed(f"Select {min_required} to {MAX_INTERESTS} interests")
+        if unique and self._topics.active_ids_among(unique) != unique:
             raise ValidationFailed("Unknown or inactive topic id")
         self._interests.replace_explicit(user_id, unique, self._policy.seed_affinity)
         self._users.mark_onboarded(user_id, self._clock())
 
     def get_explicit_interests(self, user_id: int) -> list[UserInterest]:
-        return sorted((i for i in self._interests.get_interests(user_id) if i.is_explicit),
-                      key=lambda i: i.topic_id)
+        now = self._clock()
+        return sorted(
+            (
+                UserInterest(
+                    i.user_id, i.topic_id, self._policy.current(i, now), i.is_explicit, i.updated_at
+                )
+                for i in self._interests.get_interests(user_id)
+                if i.is_explicit
+            ),
+            key=lambda i: i.topic_id,
+        )
 
     # ---- social graph (FR-05) -----------------------------------------------------------
     def follow(self, follower_id: int, followee_id: int) -> None:
@@ -95,7 +106,7 @@ class UserService:
         if follower_id == followee_id:
             raise ValidationFailed("You cannot follow yourself")
         if self._users.get_by_id(followee_id) is None:
-            raise NotFound("User not found")
+            raise ValidationFailed("Unknown or inactive user")
 
     # ---- posts (FR-07, FR-08) --------------------------------------------------------------
     def create_post(

@@ -25,7 +25,8 @@ export function InterestsRail({
   }, [interests]);
 
   const affinityByTopic = new Map(interests.map((i) => [i.topic_id, i.affinity]));
-  const validCount = selected.length >= 3 && selected.length <= 10;
+  const minRequired = interests.length > 0 ? 0 : 3;
+  const validCount = selected.length >= minRequired && selected.length <= 10;
 
   function toggle(topicId: number) {
     setDirty(true);
@@ -76,7 +77,7 @@ export function InterestsRail({
 
         <div className="rail-footer">
           <span className="count-mono">
-            {selected.length} / 3–10 selected
+            {selected.length} / {minRequired}–10 selected
           </span>
           <button
             type="button"

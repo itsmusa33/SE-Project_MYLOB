@@ -133,7 +133,7 @@ export function App() {
       } catch (err) {
         if (err instanceof ApiError && err.status === 403 && opts.debug) {
           setDebugMode(false);
-          setFeedError("Score inspector is disabled on this server (MYLOB_ALLOW_FEED_DEBUG=false).");
+          setFeedError(err.message || "Admin role required for score inspector.");
         } else {
           setFeedError(err instanceof ApiError ? err.message : "Failed to load feed");
         }

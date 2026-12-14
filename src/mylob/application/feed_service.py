@@ -18,7 +18,7 @@ from mylob.domain.ports.repositories import (
 from mylob.domain.ranking.pipeline import FeedPipeline
 from .cache import FeedCache
 from .config import FeedConfig
-from .errors import NotFound, ValidationFailed
+from .errors import ValidationFailed
 from .event_bus import EventBus
 from .observers import TOGGLE_TYPES
 
@@ -89,7 +89,7 @@ class FeedService:
         if is_removal and interaction_type not in TOGGLE_TYPES:
             raise ValidationFailed("Only LIKE and BOOKMARK can be removed")
         if not self._posts.filter_active_ids([post_id]):
-            raise NotFound("Post not found")
+            raise ValidationFailed("Unknown or inactive post")
         self._bus.publish(PostInteractedEvent(
             user_id=user_id, post_id=post_id, interaction_type=interaction_type,
             occurred_at=self._clock(), is_removal=is_removal))

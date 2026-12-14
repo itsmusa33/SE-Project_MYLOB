@@ -37,14 +37,13 @@ class PostgresTrendingRepository(TrendingRepository):
             return [to_candidate(r) for r in rows]
 
     def refresh(self, window_hours, top_n):
-        """Trend score = raw engagement halved every 24 h of age, over the last 72 h."""
+        """Top N posts from the last `window_hours` by raw engagement (FR-22)."""
         with self._engine.begin() as conn:
             conn.execute(text("DELETE FROM trending_posts"))
             conn.execute(text(f"""
                 INSERT INTO trending_posts (post_id, trend_score, computed_at)
-                SELECT p.id,
-                       p.engagement_raw * power(0.5, extract(epoch FROM (now() - p.created_at)) / 86400.0),
-                       now()
+                SELECT p.id, p.engagement_raw, now()
                 FROM posts p {ACTIVE_AUTHOR_JOIN}
                 WHERE p.deleted_at IS NULL AND p.created_at >= now() - make_interval(hours => :w)
-                ORDER BY 2 DESC, p.created_at DESC LIMIT :n"""), {"w": window_hours, "n": top_n})
+                ORDER BY p.engagement_raw DESC, p.created_at DESC, p.id DESC LIMIT :n"""),
+                {"w": window_hours, "n": top_n})

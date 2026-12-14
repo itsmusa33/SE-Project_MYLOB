@@ -12,6 +12,12 @@ class JwtTests(unittest.TestCase):
     def test_round_trip(self):
         svc = JwtTokenService(SECRET, 5)
         self.assertEqual(svc.verify(svc.create_token(42)), 42)
+        claims = svc.verify_claims(svc.create_token(42))
+        self.assertEqual(claims.user_id, 42)
+        self.assertFalse(claims.is_admin)
+        admin_claims = svc.verify_claims(svc.create_token(7, role="admin"))
+        self.assertEqual(admin_claims.user_id, 7)
+        self.assertTrue(admin_claims.is_admin)
 
     def test_expired_token_rejected(self):
         svc = JwtTokenService(SECRET, 5)
