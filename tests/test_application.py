@@ -251,7 +251,7 @@ class Observers(unittest.TestCase):
         self.assertEqual(row.affinity, 0.68)
 
     def test_record_interaction_validates(self):
-        with self.assertRaises(NotFound):
+        with self.assertRaises(ValidationFailed):
             self.w.feed.record_interaction(self.me, 9999, InteractionType.LIKE)
         with self.assertRaises(ValidationFailed):
             self.w.feed.record_interaction(self.me, self.post, InteractionType.CLICK, is_removal=True)
@@ -353,16 +353,19 @@ class UserServiceBehaviour(unittest.TestCase):
         self.assertTrue(all(i.affinity == 0.6 for i in got))
         self.assertTrue(self.w.s.users[self.u]["onboarded"])
 
-    def test_removing_explicit_interest_resets_affinity(self):          # FR-02 / E15
+    def test_removing_explicit_interest_preserves_affinity_and_allows_zero_FR01(self):
         self.w.svc.set_interests(self.u, self.topics[:3])
         self.w.svc.set_interests(self.u, self.topics[1:4])
-        self.assertEqual(self.w.s.interests[(self.u, self.topics[0])].affinity, 0.0)
+        self.assertEqual(self.w.s.interests[(self.u, self.topics[0])].affinity, 0.6)
         self.assertFalse(self.w.s.interests[(self.u, self.topics[0])].is_explicit)
+        # Subsequent edit may clear down to 0 explicit topics
+        self.w.svc.set_interests(self.u, [])
+        self.assertEqual(self.w.svc.get_explicit_interests(self.u), [])
 
-    def test_follow_rules(self):                                          # FR-05
+    def test_follow_rules(self):                                          # FR-03
         with self.assertRaises(ValidationFailed):
             self.w.svc.follow(self.u, self.u)
-        with self.assertRaises(NotFound):
+        with self.assertRaises(ValidationFailed):
             self.w.svc.follow(self.u, 4242)
         self.w.svc.follow(self.u, self.v)
         self.w.svc.follow(self.u, self.v)                                   # idempotent

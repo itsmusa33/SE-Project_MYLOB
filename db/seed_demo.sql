@@ -116,17 +116,17 @@ INSERT INTO interactions (user_id, post_id, type, created_at)
 SELECT u, 1, 'CLICK'::interaction_type, now() - ((u % 20) * interval '1 minute')
 FROM generate_series(1, 200) AS u;
 
--- 8. Trending posts (top 100 from last 72h, matching PostgresTrendingRepository.refresh)
+-- 8. Trending posts (top 100 from last 72h by raw engagement, matching FR-22)
 INSERT INTO trending_posts (post_id, trend_score, computed_at)
 SELECT
     p.id,
-    p.engagement_raw * power(0.5, extract(epoch FROM (now() - p.created_at)) / 86400.0),
+    p.engagement_raw,
     now()
 FROM posts p
 JOIN users u ON u.id = p.author_id AND u.deleted_at IS NULL
 WHERE p.deleted_at IS NULL
   AND p.created_at >= now() - make_interval(hours => 72)
-ORDER BY 2 DESC, p.created_at DESC
+ORDER BY p.engagement_raw DESC, p.created_at DESC, p.id DESC
 LIMIT 100;
 
 COMMIT;

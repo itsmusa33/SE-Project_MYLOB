@@ -56,13 +56,21 @@ class WeightsAndAffinity(unittest.TestCase):
         self.assertEqual(p.clamp(0.98 + 0.10), 1.0)
         self.assertEqual(p.clamp(-0.2), 0.0)
 
-    def test_decay_is_lazy_and_explicit_floor_holds(self):          # FR-29
+    def test_decay_is_lazy_and_explicit_floor_holds(self):          # FR-20
         p = AffinityPolicy()
         learned = UserInterest(1, 1, 0.8, False, NOW - timedelta(days=10))
         explicit = UserInterest(1, 2, 0.6, True, NOW - timedelta(days=1000))
         self.assertAlmostEqual(p.current(learned, NOW), round(0.8 * 0.99 ** 10, 3), places=3)
         self.assertEqual(p.current(explicit, NOW), 0.3)
         self.assertLess(p.current(UserInterest(1, 3, 0.6, False, NOW - timedelta(days=1000)), NOW), 0.01)
+
+    def test_integer_full_days_decay_FR20(self):
+        p = AffinityPolicy()
+        # 10 days + 23 hours still uses N = 10 full days per FR-20
+        interest = UserInterest(1, 1, 0.60, True, NOW - timedelta(days=10, hours=23))
+        self.assertAlmostEqual(p.current(interest, NOW), 0.543, delta=0.001)
+        expired_explicit = UserInterest(1, 2, 0.60, True, NOW - timedelta(days=100))
+        self.assertEqual(p.current(expired_explicit, NOW), 0.3)
 
 
 class Strategies(unittest.TestCase):
@@ -154,7 +162,7 @@ class Retriever(unittest.TestCase):
         out = self.run_retriever(profile(self.me, follows=[self.alice, inactive]))
         self.assertEqual([c.post_id for c in out], [ok])
 
-    def test_total_cap_500_round_robin(self):                        # FR-12
+    def test_total_cap_500_priority_order_FR06(self):                   # FR-06
         for _ in range(300):
             self.s.add_post(self.alice)
         for _ in range(300):
@@ -163,7 +171,25 @@ class Retriever(unittest.TestCase):
             self.s.trending.append(self.s.add_post(self.bob, likes=1))
         out = self.run_retriever(profile(self.me, {self.t1: 0.6}, [self.alice]))
         self.assertEqual(len(out), 500)
-        self.assertTrue(any(CandidateSource.TRENDING in c.sources for c in out))   # not starved
+        self.assertEqual(sum(1 for c in out if CandidateSource.FOLLOWED in c.sources), 300)
+        self.assertEqual(sum(1 for c in out if CandidateSource.INTEREST in c.sources), 200)
+
+        # When followed + interest < 500, trending fills remaining slots
+        out_with_trending = CandidateRetriever(
+            self.posts, self.trend, CandidateLimits(followed_limit=100, interest_limit=100, total_cap=250)
+        ).retrieve(FeedRequest(self.me, 20, None, NOW, profile(self.me, {self.t1: 0.6}, [self.alice])))
+        self.assertEqual(len(out_with_trending), 250)
+        self.assertTrue(any(CandidateSource.TRENDING in c.sources for c in out_with_trending))
+
+    def test_trending_failure_degrades_gracefully_NFR04(self):
+        class BrokenTrending:
+            def top(self, limit, hub_filter):
+                raise RuntimeError("trending unavailable")
+        ok = self.s.add_post(self.alice)
+        out = CandidateRetriever(self.posts, BrokenTrending()).retrieve(
+            FeedRequest(self.me, 20, None, NOW, profile(self.me, follows=[self.alice]))
+        )
+        self.assertEqual([c.post_id for c in out], [ok])
 
     def test_hub_filter(self):                                        # FR-09
         self.s.add_post(self.alice, hub=HubCategory.COURSES)
@@ -209,10 +235,40 @@ class Filters(unittest.TestCase):
         out = AuthorDiversityFilter(3).apply(state([cand(i, author=1) for i in range(1, 8)]))
         self.assertEqual(len(out.posts), 7)
 
-    def test_author_cap_scales_with_page_size(self):
-        posts = [cand(i, author=1) for i in range(1, 7)] + [cand(50 + i, author=10 + i) for i in range(10)]
-        out = AuthorDiversityFilter(3).apply(state(posts, limit=10))   # cap = round(1.5) -> 2
-        self.assertLessEqual([p.candidate.author_id for p in out.posts[:10]].count(1), 2)
+    def test_author_cap_per_20_post_block_FR13(self):                  # FR-13
+        posts = [cand(i, author=1) for i in range(1, 15)] + [cand(100 + i, author=2 + i) for i in range(50)]
+        out = AuthorDiversityFilter(3).apply(state(posts, limit=50))
+        authors = [p.candidate.author_id for p in out.posts[:50]]
+        self.assertLessEqual(authors[:20].count(1), 3)
+        self.assertLessEqual(authors[20:40].count(1), 3)
+        self.assertLessEqual(authors[40:50].count(1), 3)
+        self.assertLessEqual(authors.count(1), 9)
+
+    def test_seen_failure_degrades_gracefully_NFR04(self):
+        class BrokenSeen:
+            def filter_seen(self, user_id, post_ids, since):
+                raise RuntimeError("seen storage down")
+        out = SeenPostFilter(BrokenSeen()).apply(state([cand(1), cand(2)]))
+        self.assertEqual([p.candidate.post_id for p in out.posts], [1, 2])
+
+    def test_cold_start_ignores_posts_older_than_14_days_FR14(self):
+        u = self.s.add_user()
+        self.s.add_post(u, hub=HubCategory.PROJECTS, age_hours=24 * 20)
+        fresh = self.s.add_post(u, hub=HubCategory.PROJECTS, age_hours=1)
+        me = self.s.add_user()
+        out = ColdStartFallbackFilter(self.posts, self.trend, per_hub=2).apply(
+            FeedState(FeedRequest(me, 20, None, NOW, profile(me)), ())
+        )
+        self.assertEqual([p.candidate.post_id for p in out.posts], [fresh])
+
+    def test_empty_personalized_hub_keeps_personalized_mode_FR12(self):
+        me = self.s.add_user()
+        prof = profile(me, aff={1: 0.6})
+        out = ColdStartFallbackFilter(self.posts, self.trend).apply(
+            FeedState(FeedRequest(me, 20, HubCategory.EVENTS_WORKSHOPS, NOW, prof), ())
+        )
+        self.assertEqual(out.mode, FeedMode.PERSONALIZED)
+        self.assertEqual(out.posts, ())
 
     def test_category_never_three_in_a_row_when_avoidable(self):      # FR-18
         posts = [cand(i, author=i, hub=HubCategory.PROJECTS) for i in range(1, 9)] + \

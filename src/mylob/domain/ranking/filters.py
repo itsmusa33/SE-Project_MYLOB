@@ -5,10 +5,13 @@ from abc import ABC, abstractmethod
 from collections import deque
 from dataclasses import replace
 from datetime import timedelta
+import logging
 
 from ..model.enums import CandidateSource, FeedMode, HubCategory
 from ..model.values import FeedState, ScoreBreakdown, ScoredPost
 from ..ports.repositories import PostRepository, SeenPostRepository, TrendingRepository
+
+logger = logging.getLogger(__name__)
 
 
 class FeedFilter(ABC):
@@ -29,7 +32,11 @@ class SeenPostFilter(FeedFilter):
             return state
         since = state.request.now - timedelta(days=self._window_days)
         ids = [p.candidate.post_id for p in state.posts]
-        seen = self._seen.filter_seen(state.request.user_id, ids, since)
+        try:
+            seen = self._seen.filter_seen(state.request.user_id, ids, since)
+        except Exception:  # noqa: BLE001 - NFR-04: feed stays 200 when seen storage fails
+            logger.warning("seen-post lookup failed; skipping seen filter", exc_info=True)
+            return state
         unseen = tuple(p for p in state.posts if p.candidate.post_id not in seen)
         if unseen:
             return replace(state, posts=unseen)
@@ -37,24 +44,23 @@ class SeenPostFilter(FeedFilter):
 
 
 class AuthorDiversityFilter(FeedFilter):
-    """FR-19: at most `max_per_20` posts per author in each window of `limit` posts
-    (scaled proportionally for other page sizes, minimum 1). Surplus posts are
-    deferred to later windows, never dropped. The cap relaxes at the tail when no
-    other authors remain."""
+    """FR-13: at most `max_per_20` posts per author per 20-post block
+    (ceil(limit / 20) * 3 per page). Surplus posts are deferred to later blocks,
+    never dropped. Relaxes at the tail when no other authors remain."""
 
     def __init__(self, max_per_20: int = 3) -> None:
         self._max_per_20 = max_per_20
 
     def apply(self, state: FeedState) -> FeedState:
-        window = max(1, state.request.limit)
-        cap = max(1, int(self._max_per_20 * window / 20 + 0.5))
+        block_size = 20
+        cap = max(1, self._max_per_20)
         pending = deque(state.posts)
         out: list[ScoredPost] = []
         while pending:
             counts: dict[int, int] = {}
             chunk: list[ScoredPost] = []
             deferred: list[ScoredPost] = []
-            while pending and len(chunk) < window:
+            while pending and len(chunk) < block_size:
                 post = pending.popleft()
                 author = post.candidate.author_id
                 if counts.get(author, 0) < cap:
@@ -62,7 +68,7 @@ class AuthorDiversityFilter(FeedFilter):
                     chunk.append(post)
                 else:
                     deferred.append(post)
-            if not pending and deferred and len(chunk) < window:
+            if not pending and deferred and len(chunk) < block_size:
                 chunk.extend(deferred)  # relax rather than drop
                 deferred = []
             pending.extendleft(reversed(deferred))
@@ -111,11 +117,20 @@ class ColdStartFallbackFilter(FeedFilter):
         if not (req.profile.is_cold_start() or not state.posts):
             return state
 
+        cutoff = req.now - timedelta(days=14)
         pool: list[ScoredPost] = list(state.posts)
         known = {p.candidate.post_id for p in pool}
-        extra = list(self._posts.find_newest_per_hub(req.user_id, self._per_hub))
+        extra = [
+            c for c in self._posts.find_newest_per_hub(req.user_id, self._per_hub)
+            if c.created_at >= cutoff
+        ]
         if not pool:
-            extra = list(self._trending.top(self._trending_limit, req.hub_filter)) + extra
+            try:
+                trending = list(self._trending.top(self._trending_limit, req.hub_filter))
+            except Exception:  # noqa: BLE001 - NFR-04: degraded mode when trending unavailable
+                logger.warning("cold-start trending lookup failed", exc_info=True)
+                trending = []
+            extra = trending + extra
         for c in extra:
             if c.post_id in known or c.author_id == req.user_id:
                 continue
@@ -134,4 +149,5 @@ class ColdStartFallbackFilter(FeedFilter):
                 if depth < len(groups[hub]):
                     blended.append(groups[hub][depth])
             depth += 1
-        return replace(state, posts=tuple(blended), mode=FeedMode.COLD_START)
+        mode = FeedMode.COLD_START if req.profile.is_cold_start() or blended else state.mode
+        return replace(state, posts=tuple(blended), mode=mode)

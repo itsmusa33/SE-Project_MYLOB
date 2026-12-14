@@ -161,7 +161,7 @@ export function createApiClient(config: ClientConfig) {
 
     recordInteraction(body: InteractionIn): Promise<{ status: string }> {
       return request<{ status: string }>("/api/v1/interactions", {
-        method: "POST",
+        method: body.remove ? "DELETE" : "POST",
         body: JSON.stringify(body),
       });
     },

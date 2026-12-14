@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from mylob.domain.model.enums import HubCategory
 from ..container import Container
-from ..deps import current_user_id, get_container
+from ..deps import current_claims, get_container
 from ..schemas import AuthorOut, FeedItemOut, FeedOut, ScoreBreakdownOut
+from ..security import TokenClaims
 
 router = APIRouter(prefix="/api/v1", tags=["feed"])
 logger = logging.getLogger(__name__)
@@ -16,15 +17,16 @@ logger = logging.getLogger(__name__)
 @router.get("/feed", response_model=FeedOut)
 def get_feed(
     request: Request,
-    limit: int = Query(20, ge=1, le=50),                 # FR-22: >50 -> 422
+    limit: int = Query(20, ge=1, le=50),                 # FR-15: >50 -> 422
     cursor: Optional[str] = None,
-    hub: Optional[HubCategory] = None,                   # FR-09
-    debug: bool = False,                                 # NFR-12
-    user_id: int = Depends(current_user_id),             # NFR-08: always the caller's own feed
+    hub: Optional[HubCategory] = None,                   # FR-05
+    debug: bool = False,                                 # FR-17 / FR-23
+    claims: TokenClaims = Depends(current_claims),       # UR-08: caller's own feed
     c: Container = Depends(get_container),
 ):
-    if debug and not c.settings.allow_feed_debug:
-        raise HTTPException(status_code=403, detail="Debug output is disabled")
+    if debug and not claims.is_admin:
+        raise HTTPException(status_code=403, detail="Admin role required for debug output")
+    user_id = claims.user_id
     t0 = time.perf_counter()
     page = c.feed_service.get_feed(user_id, limit, cursor, hub)
     items = []

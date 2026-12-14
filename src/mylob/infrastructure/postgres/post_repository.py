@@ -61,6 +61,7 @@ _NEWEST_PER_HUB_SQL = text(f"""
         SELECT {CANDIDATE_COLUMNS}
         FROM posts p {ACTIVE_AUTHOR_JOIN}
         WHERE p.hub_category = h.hub AND p.deleted_at IS NULL AND p.author_id <> :user_id
+          AND p.created_at >= now() - interval '14 days'
         ORDER BY p.created_at DESC, p.id DESC LIMIT :per_hub
     ) AS x""")
 _FILTER_ACTIVE_SQL = text(f"""
