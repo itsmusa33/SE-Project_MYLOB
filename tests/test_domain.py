@@ -72,6 +72,41 @@ class WeightsAndAffinity(unittest.TestCase):
         expired_explicit = UserInterest(1, 2, 0.60, True, NOW - timedelta(days=100))
         self.assertEqual(p.current(expired_explicit, NOW), 0.3)
 
+    def test_integer_day_decay_boundaries_and_floors_FR20(self):
+        p = AffinityPolicy()
+        # 23h59m -> N = 0 full days (unchanged); 24h00m -> N = 1 full day
+        self.assertEqual(
+            p.current(UserInterest(1, 1, 0.60, True, NOW - timedelta(hours=23, minutes=59)), NOW),
+            0.60,
+        )
+        self.assertEqual(
+            p.current(UserInterest(1, 1, 0.60, True, NOW - timedelta(hours=24)), NOW),
+            round(0.60 * 0.99, 3),
+        )
+        # 47h59m -> N = 1 full day; 48h00m -> N = 2 full days
+        self.assertEqual(
+            p.current(UserInterest(1, 1, 0.60, True, NOW - timedelta(hours=47, minutes=59)), NOW),
+            round(0.60 * 0.99, 3),
+        )
+        self.assertEqual(
+            p.current(UserInterest(1, 1, 0.60, True, NOW - timedelta(hours=48)), NOW),
+            round(0.60 * 0.99 ** 2, 3),
+        )
+        # Explicit tag floors at 0.3; explicit tag already below 0.3 is not boosted
+        self.assertEqual(
+            p.current(UserInterest(1, 2, 0.60, True, NOW - timedelta(days=500)), NOW),
+            0.3,
+        )
+        self.assertEqual(
+            p.current(UserInterest(1, 3, 0.20, True, NOW - timedelta(days=500)), NOW),
+            0.2,
+        )
+        # Implicit tag decays to 0.0 (at 3-decimal precision)
+        self.assertEqual(
+            p.current(UserInterest(1, 4, 0.60, False, NOW - timedelta(days=1000)), NOW),
+            0.0,
+        )
+
 
 class Strategies(unittest.TestCase):
     def ctx(self, prof=None, e_max=10):
