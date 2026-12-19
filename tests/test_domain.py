@@ -279,6 +279,21 @@ class Filters(unittest.TestCase):
         self.assertLessEqual(authors[40:50].count(1), 3)
         self.assertLessEqual(authors.count(1), 9)
 
+    def test_author_block_caps_across_limit_boundaries_FR13(self):
+        posts = [cand(i, author=1) for i in range(1, 16)] + [cand(100 + i, author=2 + i) for i in range(60)]
+        for limit in (1, 20, 21, 40, 50):
+            with self.subTest(limit=limit):
+                out = AuthorDiversityFilter(3).apply(state(posts, limit=limit))
+                authors = [p.candidate.author_id for p in out.posts]
+                self.assertEqual(len(authors), len(posts))
+                self.assertEqual(authors.count(1), 15)
+                expected_page_cap = math.ceil(limit / 20) * 3
+                self.assertLessEqual(authors[:limit].count(1), min(limit, expected_page_cap))
+                for start in (0, 20, 40):
+                    self.assertLessEqual(authors[start:start + 20].count(1), 3)
+                # Surplus posts from author=1 are deferred to later blocks, not dropped
+                self.assertGreater(authors[20:].count(1), 0)
+
     def test_seen_failure_degrades_gracefully_NFR04(self):
         class BrokenSeen:
             def filter_seen(self, user_id, post_ids, since):
