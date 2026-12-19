@@ -188,6 +188,43 @@ class FeedServiceBehaviour(unittest.TestCase):
         authors = [p.candidate.author_id for p in page.items]
         self.assertLessEqual(authors.count(prolific), 3)
 
+    def test_trending_failure_keeps_personalized_feed_working(self):    # NFR-04
+        class BrokenTrending:
+            def top(self, limit, hub_filter):
+                raise RuntimeError("trending unavailable")
+
+        pipeline = build_pipeline(self.w.cfg, self.w.posts, BrokenTrending(), self.w.seen)
+        svc = FeedService(pipeline, InMemoryFeedCache(), self.w.interests, self.w.follows,
+                          self.w.posts, self.w.bus, self.w.cfg, lambda: NOW)
+        page = svc.get_feed(self.me, limit=10)
+        self.assertEqual(page.mode, FeedMode.PERSONALIZED)
+        self.assertEqual(len(page.items), 10)
+
+    def test_trending_failure_keeps_cold_start_feed_working(self):      # NFR-04
+        class BrokenTrending:
+            def top(self, limit, hub_filter):
+                raise RuntimeError("trending unavailable")
+
+        new_user = self.w.s.add_user()
+        pipeline = build_pipeline(self.w.cfg, self.w.posts, BrokenTrending(), self.w.seen)
+        svc = FeedService(pipeline, InMemoryFeedCache(), self.w.interests, self.w.follows,
+                          self.w.posts, self.w.bus, self.w.cfg, lambda: NOW)
+        page = svc.get_feed(new_user, limit=10)
+        self.assertEqual(page.mode, FeedMode.COLD_START)
+        self.assertGreater(len(page.items), 0)
+
+    def test_seen_failure_keeps_personalized_feed_working(self):        # NFR-04
+        class BrokenSeen:
+            def filter_seen(self, user_id, post_ids, since):
+                raise RuntimeError("seen storage down")
+
+        pipeline = build_pipeline(self.w.cfg, self.w.posts, self.w.trend, BrokenSeen())
+        svc = FeedService(pipeline, InMemoryFeedCache(), self.w.interests, self.w.follows,
+                          self.w.posts, self.w.bus, self.w.cfg, lambda: NOW)
+        page = svc.get_feed(self.me, limit=10)
+        self.assertEqual(page.mode, FeedMode.PERSONALIZED)
+        self.assertEqual(len(page.items), 10)
+
 
 class Observers(unittest.TestCase):
     def setUp(self):
