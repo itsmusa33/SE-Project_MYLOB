@@ -20,6 +20,8 @@ DEFAULT_TOPICS = (
     ("mobile-apps", "Mobile Apps"),
     ("open-source", "Open Source"),
     ("career", "Career and Internships"),
+    ("artificial-intelligence", "Artificial Intelligence"),
+    ("cloud-computing", "Cloud Computing"),
 )
 
 

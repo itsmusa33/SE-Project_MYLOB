@@ -44,7 +44,7 @@ class TestAuthTopicsAndIsolation:
 
         topics = client.get("/api/v1/topics")
         assert topics.status_code == 200
-        assert len(topics.json()) == 8
+        assert len(topics.json()) == 10
 
         # Missing / invalid / expired JWT -> 401 on protected endpoints (FR-24)
         for path in ("/api/v1/users/me/interests", "/api/v1/feed"):
@@ -133,10 +133,23 @@ class TestOnboardingFollowAndPosts:
             (1, 0.6),
             (2, 0.6),
             (3, 0.6),
-        ]
+        ] 
+        # Subsequent edit accepts 10 topics (FR-01)
+        ten_topics = client.put(
+            "/api/v1/users/me/interests",
+            json={"topic_ids": list(range(1, 11))},
+            headers=hdr,
+        )
+        assert ten_topics.status_code == 200, ten_topics.text
+        assert len(ten_topics.json()) == 10
+        assert {item["topic_id"] for item in ten_topics.json()} == set(range(1, 11))
 
-        # Subsequent edit accepts 0..10 topics (FR-01)
-        cleared = client.put("/api/v1/users/me/interests", json={"topic_ids": []}, headers=hdr)
+        # Subsequent edit accepts 0 topics (FR-01)
+        cleared = client.put(
+            "/api/v1/users/me/interests",
+            json={"topic_ids": []},
+            headers=hdr,
+        )
         assert cleared.status_code == 200
         assert cleared.json() == []
 
@@ -381,3 +394,64 @@ class TestFeedAndInteractions:
                 text("SELECT like_count FROM posts WHERE id = :p"), {"p": post_id}
             ).scalar_one()
         assert likes_after == 0
+
+
+        # DELETE BOOKMARK returns 202 (FR-18)
+        bookmark = client.post(
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "BOOKMARK"},
+            headers=hdr_user,
+        )
+        assert bookmark.status_code == 202
+        container.event_bus.drain()
+
+        remove_bookmark = client.request(
+            "DELETE",
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "BOOKMARK"},
+            headers=hdr_user,
+        )
+        assert remove_bookmark.status_code == 202
+        container.event_bus.drain()
+
+        # DELETE IMPRESSION returns 422 (FR-18)
+        remove_impression = client.request(
+            "DELETE",
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "IMPRESSION"},
+            headers=hdr_user,
+        )
+        assert remove_impression.status_code == 422
+
+        # DELETE on a soft-deleted post returns 422 (FR-18)
+        with api_engine.begin() as conn:
+            conn.execute(
+                text("UPDATE posts SET deleted_at = now() WHERE id = :p"),
+                {"p": post_id},
+            )
+
+        remove_deleted_post = client.request(
+            "DELETE",
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "LIKE"},
+            headers=hdr_user,
+        )
+        assert remove_deleted_post.status_code == 422
+
+    # Day 4: An empty hub must still be personalized when the user has interests (FR-12)
+    def test_empty_hub_keeps_personalized_mode_FR12(self, client: TestClient) -> None:
+        _, hdr = _register_and_login(client, 1)
+
+        interests = client.put(
+            "/api/v1/users/me/interests",
+            json={"topic_ids": [1, 2, 3]},
+            headers=hdr,
+        )
+        assert interests.status_code == 200
+
+        response = client.get("/api/v1/feed?hub=PROJECTS", headers=hdr)
+        assert response.status_code == 200
+
+        data = response.json()
+        assert data["mode"] == "personalized"
+        assert data["items"] == []
