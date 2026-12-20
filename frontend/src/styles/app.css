@@ -1130,6 +1130,29 @@
   flex-direction: column;
   gap: 5px;
   margin-bottom: 12px;
+  max-height: 210px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #c5cbd2 transparent;
+}
+
+.topic-grid::-webkit-scrollbar {
+  width: 6px;
+}
+
+.topic-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.topic-grid::-webkit-scrollbar-thumb {
+  background-color: #c5cbd2;
+  border-radius: 999px;
+}
+
+.topic-grid::-webkit-scrollbar-thumb:hover {
+  background-color: #9aa2aa;
 }
 
 .topic-option {
