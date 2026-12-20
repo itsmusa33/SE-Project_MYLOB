@@ -400,4 +400,24 @@ class TestPostgresInteractionSeenAndTrendingRepositories:
 
         trending_repo.refresh(window_hours=72, top_n=100)
 
-  
+      # Results must be ordered by engagement_raw DESC.
+        # p_old has the highest engagement but is excluded because it is too old.
+        top_all = trending_repo.top(10, None)
+        assert [c.post_id for c in top_all] == [
+            p_ghost,       # raw = 60
+            p_hot,         # raw = 30
+            p_boundary,    # raw = 8
+            p_course,      # raw = 5
+        ]
+
+        top_courses = trending_repo.top(10, HubCategory.COURSES)
+        assert [c.post_id for c in top_courses] == [p_course]
+
+        # Soft-deleting post/author after refresh hides them from top() immediately
+        _soft_delete_post(clean_db, p_hot)
+        _soft_delete_user(clean_db, a2)
+
+        assert [c.post_id for c in trending_repo.top(10, None)] == [
+            p_boundary,
+            p_course,
+        ]
