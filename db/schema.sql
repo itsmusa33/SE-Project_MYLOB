@@ -177,9 +177,12 @@ CREATE TABLE interactions (
     type       interaction_type NOT NULL,
     created_at TIMESTAMPTZ      NOT NULL DEFAULT now()
 );
--- Idempotency for LIKE and BOOKMARK only (FR-25, FR-30, E14).
--- CLICK, IMPRESSION and COMMENT events may repeat freely.
--- An "unlike"/"unbookmark" deletes the row, which re-enables the action.
+-- FR-25, FR-30, E14: Ensures LIKE and BOOKMARK actions are idempotent.
+-- The unique key prevents the same user from creating duplicate LIKE
+-- or BOOKMARK records for the same post.
+-- The partial index applies only to LIKE and BOOKMARK interactions,
+-- allowing CLICK, IMPRESSION and COMMENT events to occur repeatedly.
+-- Removing a LIKE or BOOKMARK row allows the user to perform that action again.
 CREATE UNIQUE INDEX uq_interactions_like_bookmark
     ON interactions (user_id, post_id, type)
     WHERE type IN ('LIKE', 'BOOKMARK');
