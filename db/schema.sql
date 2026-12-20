@@ -108,7 +108,13 @@ CREATE TABLE posts (
     like_count     INTEGER      NOT NULL DEFAULT 0,
     comment_count  INTEGER      NOT NULL DEFAULT 0,
     bookmark_count INTEGER      NOT NULL DEFAULT 0,
-    -- Raw engagement used by scoring (Section 2) and trending (FR-31)
+    -- FR-30, FR-31: Raw engagement score used by feed scoring and trending.
+-- The score is calculated automatically from likes, comments, and bookmarks.
+-- STORED materializes the calculated value in the database, avoiding
+-- repeated calculation whenever the score is retrieved.
+-- PostgreSQL automatically updates it when its source counters change.
+engagement_raw INTEGER GENERATED ALWAYS AS
+    (like_count + 2 * comment_count + 3 * bookmark_count) STORED,
     engagement_raw INTEGER GENERATED ALWAYS AS
         (like_count + 2 * comment_count + 3 * bookmark_count) STORED,
     created_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
@@ -143,8 +149,12 @@ CREATE TABLE post_topics (
 --     (identity ids grow with created_at, so this avoids a sort on large topics)
 CREATE INDEX ix_post_topics_topic_post ON post_topics (topic_id, post_id DESC);
 
--- Enforce max 5 tags per post. Row lock on the parent post serializes
--- concurrent tag inserts so the count check cannot be raced.
+-- FR-08: Enforces the maximum of 5 topic tags per post.
+-- A normal application-level count check could fail when multiple
+-- transactions insert tags concurrently.
+-- FOR UPDATE locks the parent post row, serializing concurrent inserts.
+-- This ensures each transaction checks the latest tag count before insertion.
+-- The trigger raises a check_violation if the post already has 5 tags.
 CREATE FUNCTION enforce_max_post_tags() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -167,9 +177,12 @@ CREATE TABLE interactions (
     type       interaction_type NOT NULL,
     created_at TIMESTAMPTZ      NOT NULL DEFAULT now()
 );
--- Idempotency for LIKE and BOOKMARK only (FR-25, FR-30, E14).
--- CLICK, IMPRESSION and COMMENT events may repeat freely.
--- An "unlike"/"unbookmark" deletes the row, which re-enables the action.
+-- FR-25, FR-30, E14: Ensures LIKE and BOOKMARK actions are idempotent.
+-- The unique key prevents the same user from creating duplicate LIKE
+-- or BOOKMARK records for the same post.
+-- The partial index applies only to LIKE and BOOKMARK interactions,
+-- allowing CLICK, IMPRESSION and COMMENT events to occur repeatedly.
+-- Removing a LIKE or BOOKMARK row allows the user to perform that action again.
 CREATE UNIQUE INDEX uq_interactions_like_bookmark
     ON interactions (user_id, post_id, type)
     WHERE type IN ('LIKE', 'BOOKMARK');
