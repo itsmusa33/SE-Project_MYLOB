@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient } from "./api/client";
 import {
   HUB_CATEGORIES,
-  type FeedItemOut,
+  type DisplayFeedItem,
   type FeedMode,
   type HubCategory,
   type InteractionType,
   type InterestOut,
+  type PostComment,
   type PostIn,
   type TopicOut,
 } from "./api/types";
@@ -19,6 +20,34 @@ import { Masthead } from "./components/Masthead";
 
 const TOKEN_KEY = "mylob_jwt";
 const EMAIL_KEY = "mylob_email";
+const COMMENTS_KEY = "mylob_comments_v1";
+
+function ownPostsKey(email: string | null): string {
+  return `mylob_own_posts:${(email ?? "anon").toLowerCase()}`;
+}
+
+function handleLabel(email: string | null): string {
+  if (!email) return "you";
+  return email.includes("@") ? email.split("@")[0] : email;
+}
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
@@ -38,7 +67,13 @@ export function App() {
   const [debugMode, setDebugMode] = useState(false);
   const [devDebugNote, setDevDebugNote] = useState<string | null>(null);
 
-  const [items, setItems] = useState<FeedItemOut[]>([]);
+  const [items, setItems] = useState<DisplayFeedItem[]>([]);
+  const [ownPosts, setOwnPosts] = useState<DisplayFeedItem[]>(() =>
+    readJson<DisplayFeedItem[]>(ownPostsKey(localStorage.getItem(EMAIL_KEY)), []),
+  );
+  const [commentsByPost, setCommentsByPost] = useState<Record<number, PostComment[]>>(() =>
+    readJson<Record<number, PostComment[]>>(COMMENTS_KEY, {}),
+  );
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [feedMode, setFeedMode] = useState<FeedMode>("personalized");
   const [recycled, setRecycled] = useState(false);
@@ -58,12 +93,22 @@ export function App() {
   const [composeError, setComposeError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    writeJson(COMMENTS_KEY, commentsByPost);
+  }, [commentsByPost]);
+
+  useEffect(() => {
+    if (!userEmail) return;
+    writeJson(ownPostsKey(userEmail), ownPosts);
+  }, [ownPosts, userEmail]);
+
   const handleSignOut = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(EMAIL_KEY);
     setToken(null);
     setUserEmail(null);
     setItems([]);
+    setOwnPosts([]);
     setInterests([]);
     setNextCursor(null);
     setSearchQuery("");
@@ -184,6 +229,7 @@ export function App() {
   function handleAuthenticated(accessToken: string, email: string) {
     localStorage.setItem(TOKEN_KEY, accessToken);
     localStorage.setItem(EMAIL_KEY, email);
+    setOwnPosts(readJson<DisplayFeedItem[]>(ownPostsKey(email), []));
     setToken(accessToken);
     setUserEmail(email);
   }
@@ -204,6 +250,7 @@ export function App() {
   }
 
   async function handleToggleFollow(authorId: number) {
+    if (authorId <= 0) return;
     const currentlyFollowed = followedAuthors.has(authorId);
     setFollowPending((prev) => new Set(prev).add(authorId));
     try {
@@ -227,6 +274,21 @@ export function App() {
     }
   }
 
+  function updateCounter(
+    postId: number,
+    field: "like_count" | "bookmark_count" | "comment_count",
+    delta: number,
+  ) {
+    const patch = (list: DisplayFeedItem[]) =>
+      list.map((it) =>
+        it.post_id === postId
+          ? { ...it, [field]: Math.max(0, it[field] + delta) }
+          : it,
+      );
+    setItems(patch);
+    setOwnPosts(patch);
+  }
+
   async function handleInteract(postId: number, type: InteractionType, remove = false) {
     try {
       await api.recordInteraction({ post_id: postId, type, remove });
@@ -237,13 +299,7 @@ export function App() {
           else next.add(postId);
           return next;
         });
-        setItems((prev) =>
-          prev.map((it) =>
-            it.post_id === postId
-              ? { ...it, like_count: Math.max(0, it.like_count + (remove ? -1 : 1)) }
-              : it,
-          ),
-        );
+        updateCounter(postId, "like_count", remove ? -1 : 1);
       } else if (type === "BOOKMARK") {
         setBookmarkedPosts((prev) => {
           const next = new Set(prev);
@@ -251,22 +307,9 @@ export function App() {
           else next.add(postId);
           return next;
         });
-        setItems((prev) =>
-          prev.map((it) =>
-            it.post_id === postId
-              ? {
-                  ...it,
-                  bookmark_count: Math.max(0, it.bookmark_count + (remove ? -1 : 1)),
-                }
-              : it,
-          ),
-        );
+        updateCounter(postId, "bookmark_count", remove ? -1 : 1);
       } else if (type === "COMMENT") {
-        setItems((prev) =>
-          prev.map((it) =>
-            it.post_id === postId ? { ...it, comment_count: it.comment_count + 1 } : it,
-          ),
-        );
+        updateCounter(postId, "comment_count", 1);
       }
       setTelemetryNotes((prev) => ({
         ...prev,
@@ -277,14 +320,64 @@ export function App() {
     }
   }
 
+  async function handleAddComment(postId: number, text: string) {
+    try {
+      await api.recordInteraction({ post_id: postId, type: "COMMENT", remove: false });
+      const newComment: PostComment = {
+        id: `${postId}-${Date.now()}`,
+        author: handleLabel(userEmail),
+        text,
+        created_at: new Date().toISOString(),
+      };
+      setCommentsByPost((prev) => ({
+        ...prev,
+        [postId]: [...(prev[postId] ?? []), newComment],
+      }));
+      updateCounter(postId, "comment_count", 1);
+      setTelemetryNotes((prev) => ({
+        ...prev,
+        [postId]: "202 Accepted · comment",
+      }));
+    } catch (err) {
+      setFeedError(err instanceof ApiError ? err.message : "Could not post comment");
+      throw err;
+    }
+  }
+
   async function handleCreatePost(post: PostIn) {
     setComposeBusy(true);
     setComposeError(null);
     try {
-      await api.createPost(post);
+      const created = await api.createPost(post);
+      const localItem: DisplayFeedItem = {
+        post_id: created.id,
+        title: post.title,
+        body: post.body,
+        hub_category: post.hub_category,
+        tag_ids: [...post.topic_ids],
+        author: { id: -1, username: handleLabel(userEmail) },
+        created_at: created.created_at,
+        like_count: 0,
+        comment_count: 0,
+        bookmark_count: 0,
+        metadata: post.metadata ?? null,
+        score: null,
+        breakdown: null,
+        sources: null,
+        isOwnPost: true,
+      };
+      setOwnPosts((prev) => [
+        localItem,
+        ...prev.filter((p) => p.post_id !== localItem.post_id),
+      ]);
       setComposeOpen(false);
-      setStatusNotice("Post published.");
-      await loadFeed({ hub: activeHub, debug: debugMode });
+      setStatusNotice("Post published and pinned to the top of your feed.");
+      if (activeHub !== null && activeHub !== post.hub_category) {
+        setActiveHub(post.hub_category);
+      } else {
+        await loadFeed({ hub: activeHub, debug: debugMode });
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       setComposeError(err instanceof ApiError ? err.message : "Could not publish post");
     } finally {
@@ -297,10 +390,18 @@ export function App() {
     : null;
   const activeHubLabel = activeHubInfo ? activeHubInfo.label : "Home";
 
+  const mergedItems = useMemo(() => {
+    const matchingOwn = ownPosts.filter(
+      (p) => activeHub === null || p.hub_category === activeHub,
+    );
+    const ownIds = new Set(matchingOwn.map((p) => p.post_id));
+    return [...matchingOwn, ...items.filter((it) => !ownIds.has(it.post_id))];
+  }, [ownPosts, items, activeHub]);
+
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const visibleItems = useMemo(() => {
-    if (!trimmedQuery) return items;
-    return items.filter((item) => {
+    if (!trimmedQuery) return mergedItems;
+    return mergedItems.filter((item) => {
       const hubText =
         HUB_CATEGORIES.find((h) => h.value === item.hub_category)?.label.toLowerCase() ?? "";
       const hubSlug =
@@ -308,15 +409,22 @@ export function App() {
       const tagsText = item.tag_ids
         .map((id) => topicById.get(id)?.name.toLowerCase() ?? "")
         .join(" ");
+      const metaText = item.metadata
+        ? Object.values(item.metadata)
+            .map((v) => String(v).toLowerCase())
+            .join(" ")
+        : "";
       return (
         item.title.toLowerCase().includes(trimmedQuery) ||
+        (item.body ?? "").toLowerCase().includes(trimmedQuery) ||
         item.author.username.toLowerCase().includes(trimmedQuery) ||
         hubText.includes(trimmedQuery) ||
         hubSlug.includes(trimmedQuery) ||
-        tagsText.includes(trimmedQuery)
+        tagsText.includes(trimmedQuery) ||
+        metaText.includes(trimmedQuery)
       );
     });
-  }, [items, trimmedQuery, topicById]);
+  }, [mergedItems, trimmedQuery, topicById]);
 
   const userInitial = userEmail ? userEmail.slice(0, 1).toUpperCase() : "M";
 
@@ -427,6 +535,40 @@ export function App() {
                 </button>
               </div>
 
+              {trimmedQuery && (
+                <div className="search-banner">
+                  <span>
+                    Showing <strong>{visibleItems.length}</strong> matching{" "}
+                    {visibleItems.length === 1 ? "post" : "posts"} for “{searchQuery.trim()}”
+                  </span>
+                  <div className="search-banner-actions">
+                    {nextCursor && (
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        disabled={loadingMore}
+                        onClick={() =>
+                          void loadFeed({
+                            hub: activeHub,
+                            debug: debugMode,
+                            cursor: nextCursor,
+                          })
+                        }
+                      >
+                        {loadingMore ? "Loading..." : "Load more to search"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--ghost"
+                      onClick={() => setSearchQuery("")}
+                    >
+                      Clear search
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {statusNotice && (
                 <div className="notice">
                   <span>{statusNotice}</span>
@@ -486,6 +628,7 @@ export function App() {
                       key={item.post_id}
                       item={item}
                       topicById={topicById}
+                      comments={commentsByPost[item.post_id] ?? []}
                       isFollowed={followedAuthors.has(item.author.id)}
                       isLiked={likedPosts.has(item.post_id)}
                       isBookmarked={bookmarkedPosts.has(item.post_id)}
@@ -497,6 +640,7 @@ export function App() {
                       onInteract={(pid, type, remove) =>
                         void handleInteract(pid, type, remove)
                       }
+                      onAddComment={handleAddComment}
                     />
                   ))}
                 </div>
@@ -505,7 +649,7 @@ export function App() {
               {!trimmedQuery && (
                 <div className="pagination-bar">
                   <span className="count-label">
-                    {items.length} {items.length === 1 ? "post" : "posts"} loaded
+                    {mergedItems.length} {mergedItems.length === 1 ? "post" : "posts"} loaded
                   </span>
                   {nextCursor && (
                     <button

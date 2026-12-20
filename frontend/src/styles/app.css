@@ -66,13 +66,37 @@
 .navbar-search {
   width: 100%;
   height: 36px;
-  padding: 0 14px 0 38px;
-  border: 1px solid var(--border-hairline);
+  padding: 0 34px 0 38px;
+  border: 1px solid #c5cbd2;
   border-radius: 999px;
-  background: var(--bg-subtle);
+  background: #f0f2f5;
   font-size: 13.5px;
   color: var(--ink-primary);
   transition: background-color var(--ease-ui), border-color var(--ease-ui);
+}
+
+.navbar-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: #dde1e6;
+  color: var(--ink-secondary);
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.navbar-search-clear:hover {
+  background: #c5cbd2;
+  color: var(--ink-primary);
 }
 
 .navbar-search:hover {
@@ -248,6 +272,10 @@
 .left-nav {
   position: sticky;
   top: 70px;
+  max-height: calc(100vh - 82px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: 4px;
@@ -838,6 +866,139 @@
   font-weight: 700;
 }
 
+/* Search banner, own post pill, inline comments */
+.search-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.search-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.own-post-pill {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-tint);
+  border: 1px solid #f4c6b5;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.post-body-text {
+  margin: 0 0 9px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.comments-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comment-textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px 10px;
+  border: 1px solid #c5cbd2;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+  color: var(--ink-primary);
+}
+
+.comment-textarea:focus {
+  outline: none;
+  border-color: var(--ink-primary);
+  background: var(--bg-surface);
+}
+
+.comment-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comment-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.comment-form-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comment-item {
+  border-left: 2px solid var(--border-hairline);
+  padding: 4px 0 4px 10px;
+}
+
+.comment-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-bottom: 2px;
+}
+
+.comment-author {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.comment-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.comment-empty-note {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
 /* Loading, empty & pagination */
 .skeleton-card {
   background: var(--bg-surface);
@@ -891,6 +1052,11 @@
 .right-rail {
   position: sticky;
   top: 70px;
+  max-height: calc(100vh - 82px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 4px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1320,6 +1486,8 @@
 
   .left-nav {
     position: static;
+    max-height: none;
+    overflow-y: visible;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1344,6 +1512,9 @@
 
   .right-rail {
     position: static;
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
   }
 
   .auth-layout {

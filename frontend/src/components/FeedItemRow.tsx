@@ -1,15 +1,17 @@
-import { useState } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   HUB_CATEGORIES,
-  type FeedItemOut,
+  type DisplayFeedItem,
   type HubCategory,
   type InteractionType,
+  type PostComment,
   type TopicOut,
 } from "../api/types";
 
 interface FeedItemRowProps {
-  item: FeedItemOut;
+  item: DisplayFeedItem;
   topicById: Map<number, TopicOut>;
+  comments: PostComment[];
   isFollowed: boolean;
   isLiked: boolean;
   isBookmarked: boolean;
@@ -19,6 +21,7 @@ interface FeedItemRowProps {
   onSelectHub: (hub: HubCategory) => void;
   onToggleFollow: (authorId: number) => void;
   onInteract: (postId: number, type: InteractionType, remove?: boolean) => void;
+  onAddComment: (postId: number, text: string) => Promise<void>;
 }
 
 function formatAge(iso: string): string {
@@ -45,6 +48,7 @@ function formatMetaEntries(meta: Record<string, unknown> | null): [string, strin
 export function FeedItemRow({
   item,
   topicById,
+  comments,
   isFollowed,
   isLiked,
   isBookmarked,
@@ -54,8 +58,12 @@ export function FeedItemRow({
   onSelectHub,
   onToggleFollow,
   onInteract,
+  onAddComment,
 }: FeedItemRowProps) {
   const [expanded, setExpanded] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const hubMeta = HUB_CATEGORIES.find((h) => h.value === item.hub_category);
   const hubSlug = hubMeta?.slug ?? item.hub_category.toLowerCase();
@@ -64,6 +72,30 @@ export function FeedItemRow({
   function handleOpen() {
     setExpanded((prev) => !prev);
     onInteract(item.post_id, "CLICK", false);
+  }
+
+  async function submitComment() {
+    const trimmed = draft.trim();
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
+    try {
+      await onAddComment(item.post_id, trimmed);
+      setDraft("");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handleCommentSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submitComment();
+  }
+
+  function handleCommentKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      void submitComment();
+    }
   }
 
   return (
@@ -107,19 +139,25 @@ export function FeedItemRow({
             {formatAge(item.created_at)}
           </span>
           {devMode && <span className="dev-inline-id">#{item.post_id}</span>}
-          <button
-            type="button"
-            className={`follow-pill ${isFollowed ? "follow-pill--active" : ""}`}
-            disabled={followPending}
-            onClick={() => onToggleFollow(item.author.id)}
-          >
-            {isFollowed ? "Following" : "Follow"}
-          </button>
+          {item.isOwnPost ? (
+            <span className="own-post-pill">Your post</span>
+          ) : (
+            <button
+              type="button"
+              className={`follow-pill ${isFollowed ? "follow-pill--active" : ""}`}
+              disabled={followPending}
+              onClick={() => onToggleFollow(item.author.id)}
+            >
+              {isFollowed ? "Following" : "Follow"}
+            </button>
+          )}
         </div>
 
         <button type="button" className="post-title-btn" onClick={handleOpen}>
           {item.title}
         </button>
+
+        {item.body && <p className="post-body-text">{item.body}</p>}
 
         {item.tag_ids.length > 0 && (
           <div className="post-flairs">
@@ -146,8 +184,9 @@ export function FeedItemRow({
         <div className="post-actions">
           <button
             type="button"
-            className="action-btn"
-            onClick={() => onInteract(item.post_id, "COMMENT", false)}
+            className={`action-btn ${commentsOpen ? "action-btn--active" : ""}`}
+            onClick={() => setCommentsOpen((prev) => !prev)}
+            aria-expanded={commentsOpen}
           >
             <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path
@@ -197,10 +236,72 @@ export function FeedItemRow({
             </button>
           )}
 
+          {devMode && item.isOwnPost && (
+            <span className="dev-inline-id">
+              pinned locally · FR-13 excludes own posts from /feed
+            </span>
+          )}
+
           {devMode && telemetryNote && (
             <span className="telemetry-note">{telemetryNote}</span>
           )}
         </div>
+
+        {commentsOpen && (
+          <div className="comments-box">
+            <form className="comment-form" onSubmit={handleCommentSubmit}>
+              <textarea
+                className="comment-textarea"
+                placeholder="Write a comment..."
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={handleCommentKeyDown}
+                rows={2}
+                maxLength={1000}
+              />
+              <div className="comment-form-actions">
+                <span className="comment-hint">Ctrl+Enter to submit</span>
+                <div className="comment-form-btns">
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--ghost"
+                    onClick={() => setCommentsOpen(false)}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn--sm btn--primary"
+                    disabled={!draft.trim() || submitting}
+                  >
+                    {submitting ? "Posting..." : "Comment"}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {comments.length > 0 ? (
+              <div className="comment-list">
+                {comments.map((c) => (
+                  <div key={c.id} className="comment-item">
+                    <div className="comment-meta">
+                      <span className="comment-author">u/{c.author}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatAge(c.created_at)}</span>
+                    </div>
+                    <p className="comment-body">{c.text}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="comment-empty-note">
+                {item.comment_count > 0
+                  ? `${item.comment_count} comments on this post. Showing your comments in this browser.`
+                  : "No comments yet. Start the thread above."}
+              </p>
+            )}
+          </div>
+        )}
 
         {expanded && devMode && (
           <pre className="meta-drawer">

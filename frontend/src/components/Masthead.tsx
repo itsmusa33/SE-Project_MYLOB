@@ -60,11 +60,22 @@ export function Masthead({
             <input
               type="search"
               className="navbar-search"
-              placeholder="Search posts, authors, or topics"
+              placeholder="Search posts, topics, or u/authors..."
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               aria-label="Search posts"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                className="navbar-search-clear"
+                onClick={() => onSearchChange("")}
+                aria-label="Clear search"
+                title="Clear search"
+              >
+                ×
+              </button>
+            )}
           </div>
         ) : (
           <div className="navbar-spacer" />

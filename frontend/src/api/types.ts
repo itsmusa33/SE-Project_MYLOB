@@ -123,3 +123,15 @@ export interface InteractionIn {
   type: InteractionType;
   remove?: boolean;
 }
+
+export interface PostComment {
+  id: string;
+  author: string;
+  text: string;
+  created_at: string;
+}
+
+export interface DisplayFeedItem extends FeedItemOut {
+  body?: string;
+  isOwnPost?: boolean;
+}
