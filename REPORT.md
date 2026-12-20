@@ -181,8 +181,8 @@ The following results are retained for historical comparison. They were recorded
 
 ---
 
-## 6. Open Questions for Review
+## 6. Final Review Notes
 
-1. **E14 CLICK rate-cap semantics**: Keep the current 10-minute **debounce** (skipped clicks extend the quiet period), or switch to a **10-minute cooldown from the last affinity update**?
-2. **Interactive showcase additions**: Confirm keeping `/api/v1/auth/*`, `/api/v1/posts`, `POST /api/v1/interactions` (`remove: true` alias), and the `frontend/` demo client alongside the SRS-aligned `DELETE /api/v1/interactions` and feed endpoints.
-3. **NFR-02 `POST /interactions` p95 (63 ms vs 50 ms) & post-SRS re-benchmark**: Is the pre-`732a080` single-host localhost benchmark (`63 ms` p95, `5 ms` p50, `27 ms` p90) sufficient for submission, or would you like `POST /interactions` switched to an async DB path and re-benchmarked?
+1. **E14 CLICK rate-cap:** The implemented behavior is a 10-minute debounce. Repeated clicks within the interval extend the quiet period. This behavior is documented as a known design decision.
+2. **Interactive demo features:** The authentication endpoints, post creation endpoint, interaction removal compatibility, and React + TypeScript frontend are intentional additions alongside the SRS-aligned functionality.
+3. **NFR-02 interaction latency:** The December 20 benchmark recorded a `POST /interactions` p95 of 63 ms against the 50 ms target, with 0.00% errors. This limitation is reported transparently rather than presented as meeting the target.

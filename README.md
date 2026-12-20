@@ -108,3 +108,88 @@ npm run build
 - CLICK rate-cap (E14) is a debounce: a click only moves affinity if the same user had no CLICK on that post in the previous 10 minutes (skipped clicks extend the quiet period).
 - Page-1 requests recompute the feed and replace the cached snapshot, so older cursors become `cursor_expired`.
 - `InteractionLogger` must stay the first subscribed observer; it flags duplicate LIKE/BOOKMARK so counters never double count.
+
+## Team Ownership
+
+| Team Member | Ownership / Responsibilities |
+|---|---|
+| Musa | Domain layer, ranking engine, and feed-ranking logic |
+| Shahzaib | PostgreSQL database, schema, SQL adapters, and database integration |
+| Huzaifa | FastAPI backend, API integration, Locust load testing, and GitHub Actions CI |
+| Hassaan | React + TypeScript frontend and user interface |
+
+## Quick Grading & Demo Instructions
+
+### 1. Prerequisites
+
+- Python 3.11+
+- Node.js 22+
+- Docker Desktop with Docker Compose
+- PostgreSQL 16 (provided through Docker)
+
+### 2. Start the Database
+
+```powershell
+docker compose up -d db
+```
+
+### 3. Set Up the Backend
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+Copy-Item .env.example .env
+```
+
+Update `.env` with a secure JWT secret of at least 32 characters.
+
+### 4. Start the API
+
+```powershell
+uvicorn --factory mylob.api.app:app_factory --reload
+```
+
+- API: http://localhost:8000
+- Interactive Swagger documentation: http://localhost:8000/docs
+- Health check: http://localhost:8000/health
+
+### 5. Start the Frontend
+
+Open another terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:3000.
+
+### 6. Load Demo Data (Optional)
+
+After starting PostgreSQL, load the deterministic demonstration dataset:
+
+```powershell
+Get-Content db/seed_demo.sql -Raw | docker compose exec -T db psql -U mylob -d mylob -v ON_ERROR_STOP=1
+```
+
+This loads 5,000 users and 50,000 posts, along with sample interests, follows, and interactions. The seed script resets the existing feed-related data before inserting the demo dataset.
+
+### 7. Run Tests
+
+```powershell
+$env:MYLOB_TEST_DATABASE_URL="postgresql+psycopg://mylob:mylob@localhost:5432/mylob_test"
+python -m pytest -v
+lint-imports
+```
+
+### 8. Build the Frontend
+
+```powershell
+cd frontend
+npm ci
+npm run build
+```
+
+For API exploration and endpoint testing, use Swagger UI at `/docs`. Authentication may be required for protected endpoints.
