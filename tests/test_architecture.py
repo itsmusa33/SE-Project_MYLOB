@@ -5,6 +5,7 @@ this test makes them part of the normal test run too.
 """
 import ast
 import pathlib
+import sys
 import unittest
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "mylob"
@@ -56,6 +57,33 @@ class ArchitectureRules(unittest.TestCase):
             for f in layer_files(layer):
                 self.assertNotIn("sqlalchemy", {m.split(".")[0] for m in imported_modules(f)},
                                  f"{f.relative_to(SRC)} imports sqlalchemy")
+
+    def test_domain_ports_only_import_stdlib_and_domain_model(self):
+        ports_dir = SRC / "domain" / "ports"
+        for f in sorted(ports_dir.rglob("*.py")):
+            tree = ast.parse(f.read_text())
+            rel = f.relative_to(SRC)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        root = alias.name.split(".")[0]
+                        self.assertIn(root, sys.stdlib_module_names, f"{rel} imports {alias.name}")
+                elif isinstance(node, ast.ImportFrom):
+                    mod = node.module or ""
+                    if node.level == 0:
+                        root = mod.split(".")[0]
+                        allowed = (
+                            root in sys.stdlib_module_names
+                            or mod == "mylob.domain.model"
+                            or mod.startswith("mylob.domain.model.")
+                        )
+                        self.assertTrue(allowed, f"{rel} imports {mod}")
+                    else:
+                        allowed = (
+                            node.level == 1
+                            or (node.level == 2 and (mod == "model" or mod.startswith("model.")))
+                        )
+                        self.assertTrue(allowed, f"{rel} has disallowed relative import level={node.level} module={mod!r}")
 
 
 if __name__ == "__main__":
