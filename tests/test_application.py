@@ -299,6 +299,19 @@ class Observers(unittest.TestCase):
         self.assertAlmostEqual(self.affinity(), 0.04, places=2)
         self.assertEqual(sum(1 for r in self.w.s.interactions if r[2] is InteractionType.CLICK), 4)  # all logged
 
+    def test_click_debounce_exact_10_minute_boundary(self):
+        self.interact(InteractionType.CLICK, at=NOW)
+        self.assertEqual(self.affinity(), 0.02)
+        # 9m59s later is inside the debounce window and extends it
+        self.interact(InteractionType.CLICK, at=NOW + timedelta(minutes=9, seconds=59))
+        self.assertEqual(self.affinity(), 0.02)
+        # 19m58s is still 9m59s after the previous click -> still debounced
+        self.interact(InteractionType.CLICK, at=NOW + timedelta(minutes=19, seconds=58))
+        self.assertEqual(self.affinity(), 0.02)
+        # 29m59s is 10m01s after the last click -> updates affinity
+        self.interact(InteractionType.CLICK, at=NOW + timedelta(minutes=29, seconds=59))
+        self.assertAlmostEqual(self.affinity(), 0.04, places=2)
+
     def test_impression_logged_and_seen_but_no_affinity(self):
         self.interact(InteractionType.IMPRESSION)
         self.assertNotIn((self.me, self.ai), self.w.s.interests)
@@ -353,6 +366,26 @@ class EventBusBehaviour(unittest.TestCase):
         bus.subscribe(Bad()); bus.subscribe(Good())
         bus.publish(self.ev())
         self.assertEqual(calls, {"bad": 3, "good": 1})
+
+    def test_transient_observer_failure_succeeds_on_retry(self):
+        attempts = {"flaky": 0, "downstream": 0}
+
+        class Flaky(FeedObserver):
+            def interested_in(s, e): return True
+            def handle(s, e):
+                attempts["flaky"] += 1
+                if attempts["flaky"] < 3:
+                    raise RuntimeError("temporary error")
+
+        class Downstream(FeedObserver):
+            def interested_in(s, e): return True
+            def handle(s, e):
+                attempts["downstream"] += 1
+
+        bus = EventBus(synchronous=True, max_attempts=3)
+        bus.subscribe(Flaky()); bus.subscribe(Downstream())
+        bus.publish(self.ev())
+        self.assertEqual(attempts, {"flaky": 3, "downstream": 1})
 
     def test_critical_observer_failure_aborts_dispatch(self):
         seen = []
