@@ -226,13 +226,15 @@ class TestPostgresPostRepository:
         post_repo.adjust_counter(p3, InteractionType.LIKE, 2)
         post_repo.adjust_counter(p3, InteractionType.COMMENT, 1)
         post_repo.adjust_counter(p3, InteractionType.BOOKMARK, 1)
-        post_repo.adjust_counter(p3, InteractionType.LIKE, -10)  # floored at 0
+        post_repo.adjust_counter(p3, InteractionType.LIKE, -10)
+        post_repo.adjust_counter(p3, InteractionType.LIKE, -1)  # must remain at 0
 
         loaded = post_repo.find_by_ids([p3])[0]
         assert loaded.like_count == 0
         assert loaded.comment_count == 1
         assert loaded.bookmark_count == 1
-        assert loaded.engagement_raw == 5  # 0 + 2*1 + 3*1
+        assert loaded.engagement_raw == 5
+
         with clean_db.begin() as conn:
             db_raw = conn.execute(
                 text("SELECT engagement_raw FROM posts WHERE id = :id"), {"id": p3}
@@ -347,7 +349,7 @@ class TestPostgresInteractionSeenAndTrendingRepositories:
 
         seen_repo.mark_seen(u, p1, now - timedelta(days=10))
         seen_repo.mark_seen(u, p2, now - timedelta(days=2))
-        seen_repo.mark_seen(u, p2, now - timedelta(days=1))  # upsert updates seen_at
+        seen_repo.mark_seen(u, p2, now - timedelta(days=1))
 
         assert seen_repo.filter_seen(u, [], now - timedelta(days=7)) == frozenset()
         assert seen_repo.filter_seen(u, [p1, p2], now - timedelta(days=7)) == frozenset({p2})
@@ -384,11 +386,11 @@ class TestPostgresInteractionSeenAndTrendingRepositories:
             NewPost(a1, HubCategory.PROJECTS, "Boundary", "B", frozenset({1}))
         ).id
 
-        post_repo.adjust_counter(p_hot, InteractionType.BOOKMARK, 10)       # raw = 30
-        post_repo.adjust_counter(p_course, InteractionType.LIKE, 5)         # raw = 5
-        post_repo.adjust_counter(p_old, InteractionType.BOOKMARK, 50)       # raw = 150
-        post_repo.adjust_counter(p_ghost, InteractionType.BOOKMARK, 20)     # raw = 60
-        post_repo.adjust_counter(p_boundary, InteractionType.LIKE, 8)       # raw = 8
+        post_repo.adjust_counter(p_hot, InteractionType.BOOKMARK, 10)
+        post_repo.adjust_counter(p_course, InteractionType.LIKE, 5)
+        post_repo.adjust_counter(p_old, InteractionType.BOOKMARK, 50)
+        post_repo.adjust_counter(p_ghost, InteractionType.BOOKMARK, 20)
+        post_repo.adjust_counter(p_boundary, InteractionType.LIKE, 8)
 
         now = datetime.now(timezone.utc)
 
@@ -400,14 +402,14 @@ class TestPostgresInteractionSeenAndTrendingRepositories:
 
         trending_repo.refresh(window_hours=72, top_n=100)
 
-      # Results must be ordered by engagement_raw DESC.
+        # Results must be ordered by engagement_raw DESC.
         # p_old has the highest engagement but is excluded because it is too old.
         top_all = trending_repo.top(10, None)
         assert [c.post_id for c in top_all] == [
-            p_ghost,       # raw = 60
-            p_hot,         # raw = 30
-            p_boundary,    # raw = 8
-            p_course,      # raw = 5
+            p_ghost,
+            p_hot,
+            p_boundary,
+            p_course,
         ]
 
         top_courses = trending_repo.top(10, HubCategory.COURSES)
@@ -421,3 +423,4 @@ class TestPostgresInteractionSeenAndTrendingRepositories:
             p_boundary,
             p_course,
         ]
+
