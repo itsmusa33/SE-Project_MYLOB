@@ -1,31 +1,32 @@
 :root {
-  /* Archival paper palette: 85%+ calm neutral, one restrained accent */
-  --bg-canvas: #faf9f5;
-  --bg-subtle: #f2f0e9;
+  /* Classic neutral community forum palette (non-AI, crisp 1px borders) */
+  --bg-canvas: #dae0e6;
+  --bg-subtle: #f6f7f8;
+  --bg-vote: #f8f9fa;
   --bg-surface: #ffffff;
 
-  --ink-primary: #161614;
-  --ink-secondary: #57554e;
-  --ink-muted: #8a867c;
+  --ink-primary: #1a1a1b;
+  --ink-secondary: #57606a;
+  --ink-muted: #7c848c;
 
-  --border-hairline: #e2dfd7;
-  --border-strong: #c9c4b8;
+  --border-hairline: #d7dce1;
+  --border-strong: #878a8c;
 
-  /* Editorial vermilion accent */
-  --accent: #b83b24;
-  --accent-hover: #962d1a;
-  --accent-tint: #faf0ed;
+  /* Single purposeful accent */
+  --accent: #d93a00;
+  --accent-hover: #b83200;
+  --accent-tint: #fff1ec;
 
   /* Semantic ink */
-  --ok-ink: #246b45;
-  --ok-bg: #eef5f1;
-  --warn-ink: #8c6214;
-  --warn-bg: #fbf6eb;
-  --err-ink: #9f2218;
-  --err-bg: #fdf1ef;
+  --ok-ink: #1a7f37;
+  --ok-bg: #eef7f0;
+  --warn-ink: #8a5a00;
+  --warn-bg: #fff8e5;
+  --err-ink: #b91c1c;
+  --err-bg: #fef2f2;
 
   /* Typography */
-  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-display: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -46,8 +47,8 @@ body {
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
 

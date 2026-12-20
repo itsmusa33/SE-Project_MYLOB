@@ -5,6 +5,7 @@ interface CreatePostModalProps {
   topics: TopicOut[];
   busy: boolean;
   error: string | null;
+  devMode: boolean;
   onClose: () => void;
   onCreate: (post: PostIn) => Promise<void>;
 }
@@ -13,6 +14,7 @@ export function CreatePostModal({
   topics,
   busy,
   error,
+  devMode,
   onClose,
   onCreate,
 }: CreatePostModalProps) {
@@ -45,7 +47,7 @@ export function CreatePostModal({
     e.preventDefault();
     setLocalErr(null);
     let metadata: Record<string, unknown> | null = null;
-    if (metaText.trim()) {
+    if (devMode && metaText.trim()) {
       try {
         const parsed = JSON.parse(metaText);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -162,19 +164,21 @@ export function CreatePostModal({
             </div>
           </div>
 
-          <label className="field">
-            <span className="field-label">
-              <span>Optional JSONB metadata</span>
-              <span>JSON object</span>
-            </span>
-            <input
-              className="input"
-              type="text"
-              value={metaText}
-              onChange={(e) => setMetaText(e.target.value)}
-              placeholder='{"repo": "https://github.com/example/project"}'
-            />
-          </label>
+          {devMode && (
+            <label className="field">
+              <span className="field-label">
+                <span>Optional JSONB metadata</span>
+                <span>JSON object</span>
+              </span>
+              <input
+                className="input"
+                type="text"
+                value={metaText}
+                onChange={(e) => setMetaText(e.target.value)}
+                placeholder='{"repo": "https://github.com/example/project"}'
+              />
+            </label>
+          )}
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
             <button type="button" className="btn btn--ghost" onClick={onClose}>

@@ -33,7 +33,10 @@ export function App() {
   const [interestsError, setInterestsError] = useState<string | null>(null);
 
   const [activeHub, setActiveHub] = useState<HubCategory | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [devMode, setDevMode] = useState(false);
   const [debugMode, setDebugMode] = useState(false);
+  const [devDebugNote, setDevDebugNote] = useState<string | null>(null);
 
   const [items, setItems] = useState<FeedItemOut[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -63,6 +66,9 @@ export function App() {
     setItems([]);
     setInterests([]);
     setNextCursor(null);
+    setSearchQuery("");
+    setDebugMode(false);
+    setDevDebugNote(null);
     setFollowedAuthors(new Set());
     setLikedPosts(new Set());
     setBookmarkedPosts(new Set());
@@ -99,6 +105,7 @@ export function App() {
       if (append) setLoadingMore(true);
       else setFeedLoading(true);
       setFeedError(null);
+      if (!opts.debug) setDevDebugNote(null);
 
       try {
         const res = await api.getFeed({
@@ -120,6 +127,7 @@ export function App() {
           setItems(res.items);
         }
         if (opts.debug) {
+          setDevDebugNote("?debug=true breakdown active");
           const inferredFollowed = new Set<number>();
           for (const item of res.items) {
             if (item.breakdown && item.breakdown.follow_affinity >= 1) {
@@ -133,7 +141,7 @@ export function App() {
       } catch (err) {
         if (err instanceof ApiError && err.status === 403 && opts.debug) {
           setDebugMode(false);
-          setFeedError(err.message || "Admin role required for score inspector.");
+          setDevDebugNote(err.message || "Admin role required for ?debug=true output.");
         } else {
           setFeedError(err instanceof ApiError ? err.message : "Failed to load feed");
         }
@@ -158,6 +166,21 @@ export function App() {
     void loadFeed({ hub: activeHub, debug: debugMode });
   }, [token, activeHub, debugMode, loadFeed]);
 
+  function handleSelectHub(hub: HubCategory | null) {
+    setActiveHub(hub);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function handleToggleDevMode() {
+    setDevMode((prev) => {
+      if (prev) {
+        setDebugMode(false);
+        setDevDebugNote(null);
+      }
+      return !prev;
+    });
+  }
+
   function handleAuthenticated(accessToken: string, email: string) {
     localStorage.setItem(TOKEN_KEY, accessToken);
     localStorage.setItem(EMAIL_KEY, email);
@@ -171,10 +194,10 @@ export function App() {
     try {
       const updated = await api.replaceInterests(topicIds);
       setInterests(updated);
-      setStatusNotice("Topic interests updated. Re-ranking feed.");
+      setStatusNotice("Topics updated.");
       await loadFeed({ hub: activeHub, debug: debugMode });
     } catch (err) {
-      setInterestsError(err instanceof ApiError ? err.message : "Could not save interests");
+      setInterestsError(err instanceof ApiError ? err.message : "Could not save topics");
     } finally {
       setInterestsSaving(false);
     }
@@ -250,7 +273,7 @@ export function App() {
         [postId]: `202 Accepted · ${remove ? `un-${type.toLowerCase()}` : type.toLowerCase()}`,
       }));
     } catch (err) {
-      setFeedError(err instanceof ApiError ? err.message : "Interaction failed");
+      setFeedError(err instanceof ApiError ? err.message : "Action failed");
     }
   }
 
@@ -258,9 +281,9 @@ export function App() {
     setComposeBusy(true);
     setComposeError(null);
     try {
-      const created = await api.createPost(post);
+      await api.createPost(post);
       setComposeOpen(false);
-      setStatusNotice(`Post #${created.id} published.`);
+      setStatusNotice("Post published.");
       await loadFeed({ hub: activeHub, debug: debugMode });
     } catch (err) {
       setComposeError(err instanceof ApiError ? err.message : "Could not publish post");
@@ -269,18 +292,44 @@ export function App() {
     }
   }
 
-  const activeHubLabel = activeHub
-    ? HUB_CATEGORIES.find((h) => h.value === activeHub)?.label ?? activeHub
-    : "All hubs";
+  const activeHubInfo = activeHub
+    ? HUB_CATEGORIES.find((h) => h.value === activeHub) ?? null
+    : null;
+  const activeHubLabel = activeHubInfo ? activeHubInfo.label : "Home";
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const visibleItems = useMemo(() => {
+    if (!trimmedQuery) return items;
+    return items.filter((item) => {
+      const hubText =
+        HUB_CATEGORIES.find((h) => h.value === item.hub_category)?.label.toLowerCase() ?? "";
+      const hubSlug =
+        HUB_CATEGORIES.find((h) => h.value === item.hub_category)?.slug.toLowerCase() ?? "";
+      const tagsText = item.tag_ids
+        .map((id) => topicById.get(id)?.name.toLowerCase() ?? "")
+        .join(" ");
+      return (
+        item.title.toLowerCase().includes(trimmedQuery) ||
+        item.author.username.toLowerCase().includes(trimmedQuery) ||
+        hubText.includes(trimmedQuery) ||
+        hubSlug.includes(trimmedQuery) ||
+        tagsText.includes(trimmedQuery)
+      );
+    });
+  }, [items, trimmedQuery, topicById]);
+
+  const userInitial = userEmail ? userEmail.slice(0, 1).toUpperCase() : "M";
 
   return (
     <div className="shell">
       <Masthead
-        apiHealthy={apiHealthy}
         authenticated={Boolean(token)}
         userEmail={userEmail}
-        debugMode={debugMode}
-        onToggleDebug={() => setDebugMode((d) => !d)}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        devMode={devMode}
+        onToggleDevMode={handleToggleDevMode}
+        onGoHome={() => handleSelectHub(null)}
         onOpenCompose={() => {
           setComposeError(null);
           setComposeOpen(true);
@@ -288,105 +337,175 @@ export function App() {
         onSignOut={handleSignOut}
       />
 
-      {token && <HubBar activeHub={activeHub} onSelectHub={setActiveHub} />}
-
       <main className="main">
-        <div className="container">
-          {!token ? (
-            <AuthWorkspace api={api} onAuthenticated={handleAuthenticated} />
-          ) : (
-            <div className="workspace-grid">
-              <section aria-label="Personalized feed stream">
-                <div className="stream-header">
-                  <h1 className="stream-title">{activeHubLabel}</h1>
-                  <div className="stream-meta">
-                    <span
-                      className={`tag-badge ${
-                        feedMode === "personalized" ? "tag-badge--ok" : "tag-badge--warn"
-                      }`}
-                    >
+        {!token ? (
+          <div className="auth-container">
+            {devMode && (
+              <div className="dev-bar" style={{ marginBottom: 20 }}>
+                <div className="dev-bar-row">
+                  <span className="dev-badge">DEV OPTIONS</span>
+                  <span className={`dev-chip ${apiHealthy ? "dev-chip--ok" : apiHealthy === false ? "dev-chip--err" : ""}`}>
+                    health: {apiHealthy === true ? "ok" : apiHealthy === false ? "offline" : "checking"}
+                  </span>
+                  <span className="dev-text">API: /api/v1 · Docs: /docs</span>
+                </div>
+              </div>
+            )}
+            <AuthWorkspace
+              api={api}
+              devMode={devMode}
+              onAuthenticated={handleAuthenticated}
+            />
+          </div>
+        ) : (
+          <div className="reddit-layout">
+            <HubBar activeHub={activeHub} onSelectHub={handleSelectHub} />
+
+            <section className="feed-column" aria-label="Community feed">
+              {devMode && (
+                <div className="dev-bar" aria-label="Developer diagnostics">
+                  <div className="dev-bar-row">
+                    <span className="dev-badge">DEV</span>
+                    <span className={`dev-chip ${apiHealthy ? "dev-chip--ok" : apiHealthy === false ? "dev-chip--err" : ""}`}>
+                      api: {apiHealthy === true ? "ok" : apiHealthy === false ? "offline" : "checking"}
+                    </span>
+                    <span className={`dev-chip ${feedMode === "personalized" ? "dev-chip--ok" : "dev-chip--warn"}`}>
                       mode: {feedMode}
                     </span>
-                    {recycled && <span className="tag-badge tag-badge--warn">recycled</span>}
-                    {cursorExpired && (
-                      <span className="tag-badge tag-badge--warn">cursor_expired</span>
-                    )}
+                    {recycled && <span className="dev-chip dev-chip--warn">recycled</span>}
+                    {cursorExpired && <span className="dev-chip dev-chip--warn">cursor_expired</span>}
+                    <span className="dev-chip">
+                      cursor: {nextCursor ? "60s snapshot" : "end"}
+                    </span>
                     <button
                       type="button"
-                      className="btn btn--sm"
-                      disabled={feedLoading}
-                      onClick={() => void loadFeed({ hub: activeHub, debug: debugMode })}
+                      className={`dev-action-btn ${debugMode ? "dev-action-btn--on" : ""}`}
+                      onClick={() => setDebugMode((d) => !d)}
+                      aria-pressed={debugMode}
                     >
-                      Refresh
+                      ?debug={debugMode ? "true" : "false"}
                     </button>
+                  </div>
+                  <div className="dev-bar-meta">
+                    <span>Score = 0.40 Interest + 0.25 Recency(48h) + 0.20 Engagement + 0.15 Follow</span>
+                    <span>Caps: 2/hub run · 3/author per 20</span>
+                    {devDebugNote && <span className="dev-note">{devDebugNote}</span>}
                   </div>
                 </div>
+              )}
 
-                {statusNotice && (
-                  <div className="notice">
-                    <span>{statusNotice}</span>
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--ghost"
-                      onClick={() => setStatusNotice(null)}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                )}
+              <div className="compose-bar">
+                <span className="compose-avatar" aria-hidden="true">{userInitial}</span>
+                <button
+                  type="button"
+                  className="compose-input-btn"
+                  onClick={() => {
+                    setComposeError(null);
+                    setComposeOpen(true);
+                  }}
+                >
+                  Create a post in {activeHubInfo ? activeHubInfo.slug : "a hub"}...
+                </button>
+              </div>
 
-                {feedMode === "cold_start" && interests.length === 0 && (
-                  <div className="notice notice--warn">
-                    Cold-start feed active. Select 3–10 interests in the right panel to switch to
-                    personalized ranking.
-                  </div>
-                )}
+              <div className="feed-header">
+                <div className="feed-header-left">
+                  <h1 className="feed-heading">
+                    {activeHubInfo ? activeHubInfo.slug : "Home"}
+                  </h1>
+                  {activeHubInfo && (
+                    <span className="feed-subheading">{activeHubInfo.label}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--ghost"
+                  disabled={feedLoading}
+                  onClick={() => void loadFeed({ hub: activeHub, debug: debugMode })}
+                >
+                  Refresh
+                </button>
+              </div>
 
-                {feedError && (
-                  <div className="notice notice--err" role="alert">
-                    {feedError}
-                  </div>
-                )}
+              {statusNotice && (
+                <div className="notice">
+                  <span>{statusNotice}</span>
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--ghost"
+                    onClick={() => setStatusNotice(null)}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
 
-                {feedLoading ? (
-                  <div aria-busy="true" aria-label="Loading feed">
-                    {[1, 2, 3, 4].map((n) => (
-                      <div key={n} className="skeleton-row">
-                        <div className="skeleton-bar" style={{ width: "35%" }} />
-                        <div className="skeleton-bar" style={{ width: "80%", height: 20 }} />
-                        <div className="skeleton-bar" style={{ width: "45%" }} />
-                      </div>
-                    ))}
-                  </div>
-                ) : items.length === 0 ? (
-                  <div className="empty-state">
-                    No eligible posts in {activeHubLabel} within the 14-day window.
-                  </div>
-                ) : (
-                  <ul className="feed-list">
-                    {items.map((item) => (
-                      <FeedItemRow
-                        key={item.post_id}
-                        item={item}
-                        topicById={topicById}
-                        isFollowed={followedAuthors.has(item.author.id)}
-                        isLiked={likedPosts.has(item.post_id)}
-                        isBookmarked={bookmarkedPosts.has(item.post_id)}
-                        followPending={followPending.has(item.author.id)}
-                        telemetryNote={telemetryNotes[item.post_id] ?? null}
-                        onToggleFollow={(id) => void handleToggleFollow(id)}
-                        onInteract={(pid, type, remove) =>
-                          void handleInteract(pid, type, remove)
-                        }
-                      />
-                    ))}
-                  </ul>
-                )}
+              {feedMode === "cold_start" && interests.length === 0 && (
+                <div className="notice notice--warn">
+                  Pick 3–10 topics in the right sidebar to personalize your feed.
+                </div>
+              )}
 
+              {feedError && (
+                <div className="notice notice--err" role="alert">
+                  {feedError}
+                </div>
+              )}
+
+              {feedLoading ? (
+                <div className="feed-stack" aria-busy="true" aria-label="Loading posts">
+                  {[1, 2, 3, 4].map((n) => (
+                    <div key={n} className="skeleton-card">
+                      <div className="skeleton-bar" style={{ width: "30%" }} />
+                      <div className="skeleton-bar" style={{ width: "78%", height: 18 }} />
+                      <div className="skeleton-bar" style={{ width: "42%" }} />
+                    </div>
+                  ))}
+                </div>
+              ) : visibleItems.length === 0 ? (
+                <div className="empty-card">
+                  {trimmedQuery ? (
+                    <>
+                      No loaded posts match “{searchQuery.trim()}”.{" "}
+                      <button
+                        type="button"
+                        className="inline-link-btn"
+                        onClick={() => setSearchQuery("")}
+                      >
+                        Clear search
+                      </button>
+                    </>
+                  ) : (
+                    <>No recent posts in {activeHubLabel} right now.</>
+                  )}
+                </div>
+              ) : (
+                <div className="feed-stack">
+                  {visibleItems.map((item) => (
+                    <FeedItemRow
+                      key={item.post_id}
+                      item={item}
+                      topicById={topicById}
+                      isFollowed={followedAuthors.has(item.author.id)}
+                      isLiked={likedPosts.has(item.post_id)}
+                      isBookmarked={bookmarkedPosts.has(item.post_id)}
+                      followPending={followPending.has(item.author.id)}
+                      devMode={devMode}
+                      telemetryNote={telemetryNotes[item.post_id] ?? null}
+                      onSelectHub={handleSelectHub}
+                      onToggleFollow={(id) => void handleToggleFollow(id)}
+                      onInteract={(pid, type, remove) =>
+                        void handleInteract(pid, type, remove)
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+
+              {!trimmedQuery && (
                 <div className="pagination-bar">
-                  <span className="cursor-hint">
-                    {items.length} shown ·{" "}
-                    {nextCursor ? "60s snapshot cursor active" : "end of snapshot"}
+                  <span className="count-label">
+                    {items.length} {items.length === 1 ? "post" : "posts"} loaded
                   </span>
                   {nextCursor && (
                     <button
@@ -401,28 +520,35 @@ export function App() {
                         })
                       }
                     >
-                      {loadingMore ? "Loading..." : "Load next page"}
+                      {loadingMore ? "Loading..." : "Load more posts"}
                     </button>
                   )}
                 </div>
-              </section>
+              )}
+            </section>
 
-              <InterestsRail
-                topics={topics}
-                interests={interests}
-                saving={interestsSaving}
-                error={interestsError}
-                onSaveInterests={handleSaveInterests}
-              />
-            </div>
-          )}
-        </div>
+            <InterestsRail
+              topics={topics}
+              interests={interests}
+              saving={interestsSaving}
+              error={interestsError}
+              devMode={devMode}
+              onOpenCompose={() => {
+                setComposeError(null);
+                setComposeOpen(true);
+              }}
+              onSaveInterests={handleSaveInterests}
+            />
+          </div>
+        )}
       </main>
 
-      <footer className="colophon">
-        <div className="container colophon-inner">
-          <span>MYLOB Personalized Feed · SE-200 SEECS, NUST</span>
-          <span>REST API /api/v1 · OpenAPI /docs</span>
+      <footer className="footer">
+        <div className="footer-inner">
+          <span>MYLOB · Campus Community Feed</span>
+          {devMode && (
+            <span className="footer-dev">REST /api/v1 · OpenAPI /docs</span>
+          )}
         </div>
       </footer>
 
@@ -431,6 +557,7 @@ export function App() {
           topics={topics}
           busy={composeBusy}
           error={composeError}
+          devMode={devMode}
           onClose={() => setComposeOpen(false)}
           onCreate={handleCreatePost}
         />

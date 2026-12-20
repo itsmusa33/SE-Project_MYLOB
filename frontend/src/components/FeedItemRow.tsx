@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   HUB_CATEGORIES,
   type FeedItemOut,
+  type HubCategory,
   type InteractionType,
   type TopicOut,
 } from "../api/types";
@@ -13,7 +14,9 @@ interface FeedItemRowProps {
   isLiked: boolean;
   isBookmarked: boolean;
   followPending: boolean;
+  devMode: boolean;
   telemetryNote: string | null;
+  onSelectHub: (hub: HubCategory) => void;
   onToggleFollow: (authorId: number) => void;
   onInteract: (postId: number, type: InteractionType, remove?: boolean) => void;
 }
@@ -26,6 +29,19 @@ function formatAge(iso: string): string {
   return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
+function formatMetaKey(key: string): string {
+  return key
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function formatMetaEntries(meta: Record<string, unknown> | null): [string, string][] {
+  if (!meta) return [];
+  return Object.entries(meta)
+    .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "")
+    .map(([k, v]) => [formatMetaKey(k), typeof v === "object" ? JSON.stringify(v) : String(v)]);
+}
+
 export function FeedItemRow({
   item,
   topicById,
@@ -33,15 +49,17 @@ export function FeedItemRow({
   isLiked,
   isBookmarked,
   followPending,
+  devMode,
   telemetryNote,
+  onSelectHub,
   onToggleFollow,
   onInteract,
 }: FeedItemRowProps) {
   const [expanded, setExpanded] = useState(false);
 
-  const hubLabel =
-    HUB_CATEGORIES.find((h) => h.value === item.hub_category)?.label ??
-    item.hub_category;
+  const hubMeta = HUB_CATEGORIES.find((h) => h.value === item.hub_category);
+  const hubSlug = hubMeta?.slug ?? item.hub_category.toLowerCase();
+  const metaEntries = formatMetaEntries(item.metadata);
 
   function handleOpen() {
     setExpanded((prev) => !prev);
@@ -49,121 +67,186 @@ export function FeedItemRow({
   }
 
   return (
-    <li className="feed-row">
-      <div className="feed-row-top">
-        <div className="feed-row-byline">
-          <span className="hub-kicker">{hubLabel}</span>
-          <span>·</span>
-          <span className="author-link">@{item.author.username}</span>
-          <span className="timestamp" title={item.created_at}>
-            {formatAge(item.created_at)}
-          </span>
-          <span className="timestamp">#{item.post_id}</span>
-        </div>
-
+    <article className="post-card">
+      <div className="vote-col">
         <button
           type="button"
-          className={`follow-btn ${isFollowed ? "follow-btn--active" : ""}`}
-          disabled={followPending}
-          onClick={() => onToggleFollow(item.author.id)}
+          className={`vote-btn ${isLiked ? "vote-btn--active" : ""}`}
+          onClick={() => onInteract(item.post_id, "LIKE", isLiked)}
+          aria-pressed={isLiked}
+          aria-label={isLiked ? "Remove upvote" : "Upvote post"}
+          title={isLiked ? "Remove upvote" : "Upvote"}
         >
-          {isFollowed ? "Following" : "+ Follow"}
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M10 3.5l6.5 7h-3.8v6H7.3v-6H3.5L10 3.5z"
+              fill={isLiked ? "currentColor" : "none"}
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
+        <span className={`vote-count ${isLiked ? "vote-count--active" : ""}`}>
+          {item.like_count}
+        </span>
       </div>
 
-      <button type="button" className="feed-title-btn" onClick={handleOpen}>
-        {item.title}
-      </button>
-
-      {item.tag_ids.length > 0 && (
-        <div className="feed-tags">
-          {item.tag_ids.map((tid) => (
-            <span key={tid} className="topic-chip">
-              {topicById.get(tid)?.name ?? `Topic ${tid}`}
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="feed-actions">
-        <div className="action-group">
+      <div className="post-main">
+        <div className="post-meta">
           <button
             type="button"
-            className={`metric-btn ${isLiked ? "metric-btn--active" : ""}`}
-            onClick={() => onInteract(item.post_id, "LIKE", isLiked)}
-            aria-pressed={isLiked}
+            className="community-link"
+            onClick={() => onSelectHub(item.hub_category)}
           >
-            <span>{isLiked ? "Liked" : "Like"}</span>
-            <span className="metric-num">{item.like_count}</span>
+            {hubSlug}
           </button>
-
+          <span className="meta-dot" aria-hidden="true">•</span>
+          <span className="meta-text">Posted by u/{item.author.username}</span>
+          <span className="meta-text" title={item.created_at}>
+            {formatAge(item.created_at)}
+          </span>
+          {devMode && <span className="dev-inline-id">#{item.post_id}</span>}
           <button
             type="button"
-            className="metric-btn"
+            className={`follow-pill ${isFollowed ? "follow-pill--active" : ""}`}
+            disabled={followPending}
+            onClick={() => onToggleFollow(item.author.id)}
+          >
+            {isFollowed ? "Following" : "Follow"}
+          </button>
+        </div>
+
+        <button type="button" className="post-title-btn" onClick={handleOpen}>
+          {item.title}
+        </button>
+
+        {item.tag_ids.length > 0 && (
+          <div className="post-flairs">
+            {item.tag_ids.map((tid) => (
+              <span key={tid} className="flair-pill">
+                {topicById.get(tid)?.name ?? `Topic ${tid}`}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {metaEntries.length > 0 && (
+          <div className="post-details-strip">
+            {metaEntries.map(([label, value], idx) => (
+              <span key={label} className="detail-pair">
+                {idx > 0 && <span className="meta-dot" aria-hidden="true">·</span>}
+                <span className="detail-key">{label}:</span>{" "}
+                <span className="detail-val">{value}</span>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="post-actions">
+          <button
+            type="button"
+            className="action-btn"
             onClick={() => onInteract(item.post_id, "COMMENT", false)}
           >
-            <span>Comment</span>
-            <span className="metric-num">{item.comment_count}</span>
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v7A1.5 1.5 0 0 1 14.5 14H8.5l-3.5 3v-3H5.5A1.5 1.5 0 0 1 4 12.5v-7z"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="action-num">{item.comment_count}</span>
+            <span>Comments</span>
           </button>
 
           <button
             type="button"
-            className={`metric-btn ${isBookmarked ? "metric-btn--active" : ""}`}
+            className={`action-btn ${isBookmarked ? "action-btn--active" : ""}`}
             onClick={() => onInteract(item.post_id, "BOOKMARK", isBookmarked)}
             aria-pressed={isBookmarked}
           >
-            <span>{isBookmarked ? "Saved" : "Bookmark"}</span>
-            <span className="metric-num">{item.bookmark_count}</span>
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M5.5 3.5h9a1 1 0 0 1 1 1v12L10 13.2l-5.5 3.3v-12a1 1 0 0 1 1-1z"
+                fill={isBookmarked ? "currentColor" : "none"}
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>{isBookmarked ? "Saved" : "Save"}</span>
+            {item.bookmark_count > 0 && (
+              <span className="action-num">{item.bookmark_count}</span>
+            )}
           </button>
+
+          {(metaEntries.length > 0 || devMode) && (
+            <button
+              type="button"
+              className="action-btn"
+              onClick={handleOpen}
+              aria-expanded={expanded}
+            >
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="10" r="6.5" stroke="currentColor" strokeWidth="1.5" />
+                <path d="M10 9.5v4M10 6.8h.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+              <span>{expanded ? "Hide details" : "Details"}</span>
+            </button>
+          )}
+
+          {devMode && telemetryNote && (
+            <span className="telemetry-note">{telemetryNote}</span>
+          )}
         </div>
 
-        {telemetryNote && <span className="telemetry-note">{telemetryNote}</span>}
+        {expanded && devMode && (
+          <pre className="meta-drawer">
+            {item.metadata
+              ? JSON.stringify(item.metadata, null, 2)
+              : "No JSONB metadata attached to this post."}
+          </pre>
+        )}
+
+        {devMode && item.breakdown && (
+          <div className="debug-table-wrap" aria-label="Score breakdown">
+            <div className="debug-table-head">
+              <span>SCORE BREAKDOWN</span>
+              <span>
+                Sources: {item.sources?.length ? item.sources.join(", ") : "NONE"}
+              </span>
+            </div>
+            <div className="debug-grid">
+              <div className="debug-cell">
+                <span className="debug-label">Interest ·0.40</span>
+                <span className="debug-val">{item.breakdown.interest.toFixed(3)}</span>
+              </div>
+              <div className="debug-cell">
+                <span className="debug-label">Recency ·0.25</span>
+                <span className="debug-val">{item.breakdown.recency.toFixed(3)}</span>
+              </div>
+              <div className="debug-cell">
+                <span className="debug-label">Engage ·0.20</span>
+                <span className="debug-val">{item.breakdown.engagement.toFixed(3)}</span>
+              </div>
+              <div className="debug-cell">
+                <span className="debug-label">Follow ·0.15</span>
+                <span className="debug-val">
+                  {item.breakdown.follow_affinity.toFixed(3)}
+                </span>
+              </div>
+              <div className="debug-cell">
+                <span className="debug-label">Total</span>
+                <span className="debug-val debug-val--total">
+                  {item.breakdown.total.toFixed(4)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
-
-      {expanded && (
-        <div className="meta-drawer">
-          {item.metadata
-            ? JSON.stringify(item.metadata, null, 2)
-            : "Click logged (202 Accepted). No JSONB metadata attached to this post."}
-        </div>
-      )}
-
-      {item.breakdown && (
-        <div className="debug-table-wrap" aria-label="Score breakdown">
-          <div className="debug-table-head">
-            <span>SCORE BREAKDOWN</span>
-            <span>
-              Sources: {item.sources?.length ? item.sources.join(", ") : "NONE"}
-            </span>
-          </div>
-          <div className="debug-grid">
-            <div className="debug-cell">
-              <span className="debug-label">Interest ·0.40</span>
-              <span className="debug-val">{item.breakdown.interest.toFixed(3)}</span>
-            </div>
-            <div className="debug-cell">
-              <span className="debug-label">Recency ·0.25</span>
-              <span className="debug-val">{item.breakdown.recency.toFixed(3)}</span>
-            </div>
-            <div className="debug-cell">
-              <span className="debug-label">Engage ·0.20</span>
-              <span className="debug-val">{item.breakdown.engagement.toFixed(3)}</span>
-            </div>
-            <div className="debug-cell">
-              <span className="debug-label">Follow ·0.15</span>
-              <span className="debug-val">
-                {item.breakdown.follow_affinity.toFixed(3)}
-              </span>
-            </div>
-            <div className="debug-cell">
-              <span className="debug-label">Total</span>
-              <span className="debug-val debug-val--total">
-                {item.breakdown.total.toFixed(4)}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-    </li>
+    </article>
   );
 }

@@ -8,15 +8,20 @@ export type HubCategory =
   | "QUESTIONS_PROBLEMS"
   | "EVENTS_WORKSHOPS";
 
-export const HUB_CATEGORIES: readonly { value: HubCategory; label: string; short: string }[] = [
-  { value: "PROJECTS", label: "Projects", short: "Projects" },
-  { value: "COURSES", label: "Courses", short: "Courses" },
-  { value: "COLLABORATIONS", label: "Collaborations", short: "Collaborations" },
-  { value: "ACHIEVEMENTS", label: "Achievements", short: "Achievements" },
-  { value: "QUESTIONS_PROBLEMS", label: "Questions & Problems", short: "Questions" },
-  { value: "COMMUNITY_DISCUSSIONS", label: "Community Discussions", short: "Discussions" },
-  { value: "GROUPS", label: "Groups", short: "Groups" },
-  { value: "EVENTS_WORKSHOPS", label: "Events & Workshops", short: "Events" },
+export const HUB_CATEGORIES: readonly {
+  value: HubCategory;
+  label: string;
+  short: string;
+  slug: string;
+}[] = [
+  { value: "PROJECTS", label: "Projects", short: "Projects", slug: "h/projects" },
+  { value: "COURSES", label: "Courses", short: "Courses", slug: "h/courses" },
+  { value: "COLLABORATIONS", label: "Collaborations", short: "Collaborations", slug: "h/collaborations" },
+  { value: "ACHIEVEMENTS", label: "Achievements", short: "Achievements", slug: "h/achievements" },
+  { value: "QUESTIONS_PROBLEMS", label: "Questions & Problems", short: "Questions", slug: "h/questions" },
+  { value: "COMMUNITY_DISCUSSIONS", label: "Community Discussions", short: "Discussions", slug: "h/discussions" },
+  { value: "GROUPS", label: "Groups", short: "Groups", slug: "h/groups" },
+  { value: "EVENTS_WORKSHOPS", label: "Events & Workshops", short: "Events", slug: "h/events" },
 ] as const;
 
 export type InteractionType =
