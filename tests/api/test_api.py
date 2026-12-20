@@ -381,3 +381,45 @@ class TestFeedAndInteractions:
                 text("SELECT like_count FROM posts WHERE id = :p"), {"p": post_id}
             ).scalar_one()
         assert likes_after == 0
+
+        # DELETE BOOKMARK returns 202 (FR-18)
+        bookmark = client.post(
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "BOOKMARK"},
+            headers=hdr_user,
+        )
+        assert bookmark.status_code == 202
+        container.event_bus.drain()
+
+        remove_bookmark = client.request(
+            "DELETE",
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "BOOKMARK"},
+            headers=hdr_user,
+        )
+        assert remove_bookmark.status_code == 202
+        container.event_bus.drain()
+
+        # DELETE IMPRESSION returns 422 (FR-18)
+        remove_impression = client.request(
+            "DELETE",
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "IMPRESSION"},
+            headers=hdr_user,
+        )
+        assert remove_impression.status_code == 422
+
+        # DELETE on a soft-deleted post returns 422 (FR-18)
+        with api_engine.begin() as conn:
+            conn.execute(
+                text("UPDATE posts SET deleted_at = now() WHERE id = :p"),
+                {"p": post_id},
+            )
+
+        remove_deleted_post = client.request(
+            "DELETE",
+            "/api/v1/interactions",
+            json={"post_id": post_id, "type": "LIKE"},
+            headers=hdr_user,
+        )
+        assert remove_deleted_post.status_code == 422
