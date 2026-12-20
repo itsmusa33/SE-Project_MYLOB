@@ -127,37 +127,57 @@ Run against `mylob` seeded at D2 scale (`5,000` users, `50,000` posts, `100,001`
 
 ## 5. Load Test Results (NFR-01 / NFR-02)
 
-> **Timing note**: This 5-minute Locust benchmark was recorded prior to the SRS PDF alignment in commit `732a080` (same SQL queries, pools, ASGI middleware, and async telemetry engine; post-benchmark changes altered `FR-06` truncation order, `FR-13` author block cap, and `FR-22` raw 72h trending sort).
+### December 20, 2026 — Fresh Post-SRS Benchmark
 
-Workload: `loadtest/locustfile.py` (`FastHttpUser`, `wait_time = between(0.5, 1.5)`, 50 concurrent users, ramp 10/s, 5 minutes, 80% `GET /api/v1/feed` with cursor pagination & occasional `?hub=`, 20% `POST /api/v1/interactions`, JWTs minted with `JwtTokenService`).
+This benchmark was conducted after SRS alignment to measure the current codebase's performance.
 
-### Before vs. After Optimization (5-Minute, 50-User Runs)
+**Workload:** `loadtest/locustfile.py` (`FastHttpUser`, `wait_time = between(0.5, 1.5)`, 50 concurrent users, ramp-up 10 users/second, 5 minutes, 80% `GET /api/v1/feed` with cursor pagination and occasional `?hub=`, 20% `POST /api/v1/interactions`). JWTs were minted using `JwtTokenService`.
 
-| Run | Endpoint | Reqs | Fail % | RPS | p50 (ms) | p95 (ms) | p99 (ms) |
-|---|---|---|---|---|---|---|---|
-| **Before** *(initial pool=10+10, `pool_pre_ping`, `BEGIN/COMMIT` reads, `BaseHTTPMiddleware`, `synchronous_commit=on`)* | `GET /api/v1/feed` | 10,459 | 0.00% | 34.95 | 36 | **790** | 1,200 |
-| **Before** | `POST /api/v1/interactions` | 2,680 | 0.00% | 8.95 | 10 | **290** | 540 |
-| **After** *(pool=30+30, `AUTOCOMMIT` reads, pure ASGI middleware, AnyIO=100, positional rows, precompiled SQL, `telemetry_engine` `synchronous_commit=off`)* | `GET /api/v1/feed` | 11,499 | 0.00% | 38.40 | **22** | **150** | 360 |
-| **After** | `POST /api/v1/interactions` | 2,927 | 0.00% | 9.77 | **5** | **63** | 280 |
+**Seeded dataset:**
 
-- **Raw Locust Summary Output (After Optimization)**:
-```text
-Type     Name                                                                          # reqs      # fails |    Avg     Min     Max    Med |   req/s  failures/s
---------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
-GET      /api/v1/feed                                                                   11499     0(0.00%) |     37       2     622     22 |   38.40        0.00
-POST     /api/v1/interactions                                                            2927     0(0.00%) |     17       1     439      5 |    9.77        0.00
---------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
-         Aggregated                                                                     14426     0(0.00%) |     33       1     622     20 |   48.18        0.00
+- 5,000 users
+- 50,000 posts
+- 100,000 follows
+- 100,000 seen posts
+- 50,200 interactions
+- 100 trending posts
 
-Response time percentiles (approximated)
-Type     Name                                                                                  50%    66%    75%    80%    90%    95%    98%    99%  99.9% 99.99%   100% # reqs
---------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
-GET      /api/v1/feed                                                                           22     29     36     41     61    150    300    360    500    580    620  11499
-POST     /api/v1/interactions                                                                    5      8     12     15     27     63    180    280    420    439    439   2927
---------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
-         Aggregated                                                                             20     25     32     37     58    130    290    350    500    580    620  14426
-```
-- **EventBus stability**: After introducing `create_telemetry_engine()`, **0 events were dropped** across all 5 minutes (`interactions` grew from `50,200` to `282,145`, `seen_posts` from `100,000` to `150,186`), and latency remained flat from `t=20s` (`p50=22ms, p95=190ms`) through `t=280s` (`p50=20ms, p95=130ms`).
+#### Fresh Benchmark Results
+
+| Endpoint | Requests | Failures | Failure Rate | Throughput | Avg | p50 | p95 | p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| GET /api/v1/feed | 10,517 | 0 | 0% | 35.19 req/s | 133 ms | 41 ms | 660 ms | 1,300 ms |
+| POST /api/v1/interactions | 2,714 | 0 | 0% | 9.08 req/s | 42 ms | 10 ms | 200 ms | 480 ms |
+| **Aggregated** | **13,231** | **0** | **0%** | **44.27 req/s** | **115 ms** | **34 ms** | **580 ms** | **1,200 ms** |
+
+#### Observations
+
+- The benchmark completed the full five-minute run with 50 concurrent users.
+- All 13,231 requests completed without failures.
+- Aggregate throughput was 44.27 requests per second.
+- Feed requests had a p95 latency of 660 ms, while interaction requests had a p95 latency of 200 ms.
+- This run exercised GET feed and POST interactions. DELETE interaction behavior was not included in this benchmark.
+
+### Historical Before vs. After Optimization Results (Pre-SRS)
+
+The following results are retained for historical comparison. They were recorded before SRS alignment in commit `732a080` and should not be treated as the December 20 results.
+
+| Endpoint | Before Optimization | After Optimization |
+|---|---:|---:|
+| GET requests | 10,459 | 11,499 |
+| GET failure rate | 0% | 0% |
+| GET throughput | 34.95 req/s | 38.40 req/s |
+| GET p50 | 36 ms | 22 ms |
+| GET p95 | 790 ms | 150 ms |
+| GET p99 | 1,200 ms | 360 ms |
+| POST requests | 2,680 | 2,927 |
+| POST failure rate | 0% | 0% |
+| POST throughput | 8.95 req/s | 9.77 req/s |
+| POST p50 | 10 ms | 5 ms |
+| POST p95 | 290 ms | 63 ms |
+| POST p99 | 540 ms | 280 ms |
+
+**Historical EventBus stability note:** The earlier benchmark recorded zero dropped events over five minutes. Its database-count observations (interactions increasing from 50,200 to 282,145 and seen posts from 100,000 to 150,186) belong to that earlier run and are not measurements from December 20.
 
 ---
 
