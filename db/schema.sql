@@ -149,8 +149,12 @@ CREATE TABLE post_topics (
 --     (identity ids grow with created_at, so this avoids a sort on large topics)
 CREATE INDEX ix_post_topics_topic_post ON post_topics (topic_id, post_id DESC);
 
--- Enforce max 5 tags per post. Row lock on the parent post serializes
--- concurrent tag inserts so the count check cannot be raced.
+-- FR-08: Enforces the maximum of 5 topic tags per post.
+-- A normal application-level count check could fail when multiple
+-- transactions insert tags concurrently.
+-- FOR UPDATE locks the parent post row, serializing concurrent inserts.
+-- This ensures each transaction checks the latest tag count before insertion.
+-- The trigger raises a check_violation if the post already has 5 tags.
 CREATE FUNCTION enforce_max_post_tags() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
