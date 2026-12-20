@@ -108,7 +108,13 @@ CREATE TABLE posts (
     like_count     INTEGER      NOT NULL DEFAULT 0,
     comment_count  INTEGER      NOT NULL DEFAULT 0,
     bookmark_count INTEGER      NOT NULL DEFAULT 0,
-    -- Raw engagement used by scoring (Section 2) and trending (FR-31)
+    -- FR-30, FR-31: Raw engagement score used by feed scoring and trending.
+-- The score is calculated automatically from likes, comments, and bookmarks.
+-- STORED materializes the calculated value in the database, avoiding
+-- repeated calculation whenever the score is retrieved.
+-- PostgreSQL automatically updates it when its source counters change.
+engagement_raw INTEGER GENERATED ALWAYS AS
+    (like_count + 2 * comment_count + 3 * bookmark_count) STORED,
     engagement_raw INTEGER GENERATED ALWAYS AS
         (like_count + 2 * comment_count + 3 * bookmark_count) STORED,
     created_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
