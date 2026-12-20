@@ -53,3 +53,52 @@ WHERE ui.user_id = 1
 GROUP BY p.id, p.created_at
 ORDER BY p.created_at DESC
 LIMIT 300;
+
+
+-- -----------------------------------------------------------------------------
+-- 3. Trending candidates
+-- Expected index: ix_trending_score
+-- Requirements: FR-12, FR-31, NFR-03
+-- -----------------------------------------------------------------------------
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT t.post_id
+FROM trending_posts t
+JOIN posts p ON p.id = t.post_id AND p.deleted_at IS NULL
+JOIN users u ON u.id = p.author_id AND u.deleted_at IS NULL
+ORDER BY t.trend_score DESC
+LIMIT 100;
+
+
+-- -----------------------------------------------------------------------------
+-- 4. E14 CLICK rate-cap check (10-minute window)
+-- Expected index: ix_interactions_user_post_created
+-- Requirement: E14, NFR-03
+-- -----------------------------------------------------------------------------
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT count(*)
+FROM interactions
+WHERE user_id = 1
+  AND post_id = 1
+  AND type = 'CLICK'
+  AND created_at >= now() - interval '10 minutes'
+  AND created_at < now();
+
+
+-- -----------------------------------------------------------------------------
+-- 5. Seen-post filter (7-day window)
+-- Expected index: seen_posts primary key (user_id, post_id)
+-- Requirement: FR-17, NFR-03
+-- -----------------------------------------------------------------------------
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT c.id
+FROM unnest(ARRAY[1, 2, 3]::bigint[]) AS c(id)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM seen_posts s
+    WHERE s.user_id = 1
+      AND s.post_id = c.id
+      AND s.seen_at >= now() - interval '7 days'
+);
