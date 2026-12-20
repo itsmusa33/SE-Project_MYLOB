@@ -4,6 +4,7 @@ import type { InterestOut, TopicOut } from "../api/types";
 interface InterestsRailProps {
   topics: TopicOut[];
   interests: InterestOut[];
+  interestsLoaded: boolean;
   saving: boolean;
   error: string | null;
   devMode: boolean;
@@ -14,6 +15,7 @@ interface InterestsRailProps {
 export function InterestsRail({
   topics,
   interests,
+  interestsLoaded,
   saving,
   error,
   devMode,
@@ -64,7 +66,7 @@ export function InterestsRail({
             </div>
             <div>
               <div className="side-stat-num">{interests.length}</div>
-              <div className="side-stat-label">Following</div>
+              <div className="side-stat-label">Selected</div>
             </div>
           </div>
           <button
@@ -81,8 +83,9 @@ export function InterestsRail({
         <div className="side-card-body">
           <h2 className="side-card-title">Your topics</h2>
           <p className="side-card-copy">
-            Pick {minRequired > 0 ? "3 to 10" : "up to 10"} topics to shape what shows up first in
-            your home feed.
+            {!interestsLoaded
+              ? "Loading your saved topics..."
+              : `Pick ${minRequired > 0 ? "3 to 10" : "up to 10"} topics to shape what shows up first in your home feed.`}
           </p>
 
           {error && (

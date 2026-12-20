@@ -3,6 +3,7 @@ import { HUB_CATEGORIES, type HubCategory, type PostIn, type TopicOut } from "..
 
 interface CreatePostModalProps {
   topics: TopicOut[];
+  defaultHub: HubCategory;
   busy: boolean;
   error: string | null;
   devMode: boolean;
@@ -12,13 +13,14 @@ interface CreatePostModalProps {
 
 export function CreatePostModal({
   topics,
+  defaultHub,
   busy,
   error,
   devMode,
   onClose,
   onCreate,
 }: CreatePostModalProps) {
-  const [hub, setHub] = useState<HubCategory>("PROJECTS");
+  const [hub, setHub] = useState<HubCategory>(defaultHub);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [tagIds, setTagIds] = useState<number[]>([]);

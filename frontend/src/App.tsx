@@ -22,8 +22,8 @@ const TOKEN_KEY = "mylob_jwt";
 const EMAIL_KEY = "mylob_email";
 const COMMENTS_KEY = "mylob_comments_v1";
 
-function ownPostsKey(email: string | null): string {
-  return `mylob_own_posts:${(email ?? "anon").toLowerCase()}`;
+function userScopedKey(prefix: string, email: string | null): string {
+  return `${prefix}:${(email ?? "anon").toLowerCase()}`;
 }
 
 function handleLabel(email: string | null): string {
@@ -49,15 +49,42 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
+function readIdSet(key: string): Set<number> {
+  const arr = readJson<unknown>(key, []);
+  if (!Array.isArray(arr)) return new Set();
+  return new Set(arr.filter((v): v is number => typeof v === "number"));
+}
+
+function isAdminJwt(token: string | null): boolean {
+  if (!token) return false;
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return false;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded)) as { role?: unknown; roles?: unknown };
+    if (payload.role === "admin") return true;
+    return Array.isArray(payload.roles) && payload.roles.includes("admin");
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
-  const [userEmail, setUserEmail] = useState<string | null>(() => localStorage.getItem(EMAIL_KEY));
+  const initialEmail = localStorage.getItem(EMAIL_KEY);
+  const initialToken = localStorage.getItem(TOKEN_KEY);
+
+  const [token, setToken] = useState<string | null>(initialToken);
+  const [userEmail, setUserEmail] = useState<string | null>(initialEmail);
   const tokenRef = useRef(token);
   tokenRef.current = token;
+
+  const isAdmin = useMemo(() => isAdminJwt(token), [token]);
 
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
   const [topics, setTopics] = useState<TopicOut[]>([]);
   const [interests, setInterests] = useState<InterestOut[]>([]);
+  const [interestsLoaded, setInterestsLoaded] = useState(false);
   const [interestsSaving, setInterestsSaving] = useState(false);
   const [interestsError, setInterestsError] = useState<string | null>(null);
 
@@ -69,7 +96,7 @@ export function App() {
 
   const [items, setItems] = useState<DisplayFeedItem[]>([]);
   const [ownPosts, setOwnPosts] = useState<DisplayFeedItem[]>(() =>
-    readJson<DisplayFeedItem[]>(ownPostsKey(localStorage.getItem(EMAIL_KEY)), []),
+    readJson<DisplayFeedItem[]>(userScopedKey("mylob_own_posts", initialEmail), []),
   );
   const [commentsByPost, setCommentsByPost] = useState<Record<number, PostComment[]>>(() =>
     readJson<Record<number, PostComment[]>>(COMMENTS_KEY, {}),
@@ -78,14 +105,21 @@ export function App() {
   const [feedMode, setFeedMode] = useState<FeedMode>("personalized");
   const [recycled, setRecycled] = useState(false);
   const [cursorExpired, setCursorExpired] = useState(false);
-  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedLoading, setFeedLoading] = useState(Boolean(initialToken));
   const [loadingMore, setLoadingMore] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
 
-  const [followedAuthors, setFollowedAuthors] = useState<Set<number>>(() => new Set());
+  const [followedAuthors, setFollowedAuthors] = useState<Set<number>>(() =>
+    readIdSet(userScopedKey("mylob_followed", initialEmail)),
+  );
   const [followPending, setFollowPending] = useState<Set<number>>(() => new Set());
-  const [likedPosts, setLikedPosts] = useState<Set<number>>(() => new Set());
-  const [bookmarkedPosts, setBookmarkedPosts] = useState<Set<number>>(() => new Set());
+  const [likedPosts, setLikedPosts] = useState<Set<number>>(() =>
+    readIdSet(userScopedKey("mylob_liked", initialEmail)),
+  );
+  const [bookmarkedPosts, setBookmarkedPosts] = useState<Set<number>>(() =>
+    readIdSet(userScopedKey("mylob_saved", initialEmail)),
+  );
+  const [interactionPending, setInteractionPending] = useState<Set<string>>(() => new Set());
   const [telemetryNotes, setTelemetryNotes] = useState<Record<number, string>>({});
 
   const [composeOpen, setComposeOpen] = useState(false);
@@ -99,8 +133,23 @@ export function App() {
 
   useEffect(() => {
     if (!userEmail) return;
-    writeJson(ownPostsKey(userEmail), ownPosts);
+    writeJson(userScopedKey("mylob_own_posts", userEmail), ownPosts);
   }, [ownPosts, userEmail]);
+
+  useEffect(() => {
+    if (!userEmail) return;
+    writeJson(userScopedKey("mylob_liked", userEmail), [...likedPosts]);
+  }, [likedPosts, userEmail]);
+
+  useEffect(() => {
+    if (!userEmail) return;
+    writeJson(userScopedKey("mylob_saved", userEmail), [...bookmarkedPosts]);
+  }, [bookmarkedPosts, userEmail]);
+
+  useEffect(() => {
+    if (!userEmail) return;
+    writeJson(userScopedKey("mylob_followed", userEmail), [...followedAuthors]);
+  }, [followedAuthors, userEmail]);
 
   const handleSignOut = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY);
@@ -110,6 +159,7 @@ export function App() {
     setItems([]);
     setOwnPosts([]);
     setInterests([]);
+    setInterestsLoaded(false);
     setNextCursor(null);
     setSearchQuery("");
     setDebugMode(false);
@@ -117,6 +167,7 @@ export function App() {
     setFollowedAuthors(new Set());
     setLikedPosts(new Set());
     setBookmarkedPosts(new Set());
+    setInteractionPending(new Set());
   }, []);
 
   const api = useMemo(
@@ -200,10 +251,12 @@ export function App() {
 
   useEffect(() => {
     if (!token) return;
+    setInterestsLoaded(false);
     api
       .getInterests()
-      .then(setInterests)
-      .catch(() => {});
+      .then((res) => setInterests(res))
+      .catch(() => {})
+      .finally(() => setInterestsLoaded(true));
   }, [api, token]);
 
   useEffect(() => {
@@ -229,7 +282,12 @@ export function App() {
   function handleAuthenticated(accessToken: string, email: string) {
     localStorage.setItem(TOKEN_KEY, accessToken);
     localStorage.setItem(EMAIL_KEY, email);
-    setOwnPosts(readJson<DisplayFeedItem[]>(ownPostsKey(email), []));
+    setOwnPosts(readJson<DisplayFeedItem[]>(userScopedKey("mylob_own_posts", email), []));
+    setLikedPosts(readIdSet(userScopedKey("mylob_liked", email)));
+    setBookmarkedPosts(readIdSet(userScopedKey("mylob_saved", email)));
+    setFollowedAuthors(readIdSet(userScopedKey("mylob_followed", email)));
+    setFeedLoading(true);
+    setInterestsLoaded(false);
     setToken(accessToken);
     setUserEmail(email);
   }
@@ -290,6 +348,13 @@ export function App() {
   }
 
   async function handleInteract(postId: number, type: InteractionType, remove = false) {
+    const lockKey = `${postId}:${type}`;
+    const isToggle = type === "LIKE" || type === "BOOKMARK";
+    if (isToggle && interactionPending.has(lockKey)) return;
+
+    if (isToggle) {
+      setInteractionPending((prev) => new Set(prev).add(lockKey));
+    }
     try {
       await api.recordInteraction({ post_id: postId, type, remove });
       if (type === "LIKE") {
@@ -317,6 +382,14 @@ export function App() {
       }));
     } catch (err) {
       setFeedError(err instanceof ApiError ? err.message : "Action failed");
+    } finally {
+      if (isToggle) {
+        setInteractionPending((prev) => {
+          const next = new Set(prev);
+          next.delete(lockKey);
+          return next;
+        });
+      }
     }
   }
 
@@ -324,7 +397,7 @@ export function App() {
     try {
       await api.recordInteraction({ post_id: postId, type: "COMMENT", remove: false });
       const newComment: PostComment = {
-        id: `${postId}-${Date.now()}`,
+        id: `${postId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         author: handleLabel(userEmail),
         text,
         created_at: new Date().toISOString(),
@@ -374,8 +447,6 @@ export function App() {
       setStatusNotice("Post published and pinned to the top of your feed.");
       if (activeHub !== null && activeHub !== post.hub_category) {
         setActiveHub(post.hub_category);
-      } else {
-        await loadFeed({ hub: activeHub, debug: debugMode });
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
@@ -488,10 +559,12 @@ export function App() {
                     <button
                       type="button"
                       className={`dev-action-btn ${debugMode ? "dev-action-btn--on" : ""}`}
+                      disabled={!isAdmin && !debugMode}
+                      title={!isAdmin ? "Admin JWT role required for ?debug=true" : "Toggle server score breakdown"}
                       onClick={() => setDebugMode((d) => !d)}
                       aria-pressed={debugMode}
                     >
-                      ?debug={debugMode ? "true" : "false"}
+                      {isAdmin ? `?debug=${debugMode ? "true" : "false"}` : "?debug=true (admin only)"}
                     </button>
                   </div>
                   <div className="dev-bar-meta">
@@ -582,7 +655,7 @@ export function App() {
                 </div>
               )}
 
-              {feedMode === "cold_start" && interests.length === 0 && (
+              {interestsLoaded && feedMode === "cold_start" && interests.length === 0 && (
                 <div className="notice notice--warn">
                   Pick 3–10 topics in the right sidebar to personalize your feed.
                 </div>
@@ -633,6 +706,8 @@ export function App() {
                       isLiked={likedPosts.has(item.post_id)}
                       isBookmarked={bookmarkedPosts.has(item.post_id)}
                       followPending={followPending.has(item.author.id)}
+                      likePending={interactionPending.has(`${item.post_id}:LIKE`)}
+                      bookmarkPending={interactionPending.has(`${item.post_id}:BOOKMARK`)}
                       devMode={devMode}
                       telemetryNote={telemetryNotes[item.post_id] ?? null}
                       onSelectHub={handleSelectHub}
@@ -674,6 +749,7 @@ export function App() {
             <InterestsRail
               topics={topics}
               interests={interests}
+              interestsLoaded={interestsLoaded}
               saving={interestsSaving}
               error={interestsError}
               devMode={devMode}
@@ -699,6 +775,7 @@ export function App() {
       {composeOpen && (
         <CreatePostModal
           topics={topics}
+          defaultHub={activeHub ?? "PROJECTS"}
           busy={composeBusy}
           error={composeError}
           devMode={devMode}

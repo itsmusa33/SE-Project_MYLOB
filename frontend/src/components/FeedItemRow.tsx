@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   HUB_CATEGORIES,
   type DisplayFeedItem,
@@ -16,6 +16,8 @@ interface FeedItemRowProps {
   isLiked: boolean;
   isBookmarked: boolean;
   followPending: boolean;
+  likePending: boolean;
+  bookmarkPending: boolean;
   devMode: boolean;
   telemetryNote: string | null;
   onSelectHub: (hub: HubCategory) => void;
@@ -53,6 +55,8 @@ export function FeedItemRow({
   isLiked,
   isBookmarked,
   followPending,
+  likePending,
+  bookmarkPending,
   devMode,
   telemetryNote,
   onSelectHub,
@@ -60,28 +64,36 @@ export function FeedItemRow({
   onInteract,
   onAddComment,
 }: FeedItemRowProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [rawOpen, setRawOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const hubMeta = HUB_CATEGORIES.find((h) => h.value === item.hub_category);
   const hubSlug = hubMeta?.slug ?? item.hub_category.toLowerCase();
   const metaEntries = formatMetaEntries(item.metadata);
 
-  function handleOpen() {
-    setExpanded((prev) => !prev);
-    onInteract(item.post_id, "CLICK", false);
+  function handleTitleClick() {
+    setCommentsOpen((prev) => {
+      const opening = !prev;
+      if (opening) {
+        onInteract(item.post_id, "CLICK", false);
+      }
+      return opening;
+    });
   }
 
   async function submitComment() {
     const trimmed = draft.trim();
-    if (!trimmed || submitting) return;
+    if (!trimmed || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       await onAddComment(item.post_id, trimmed);
       setDraft("");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -104,6 +116,7 @@ export function FeedItemRow({
         <button
           type="button"
           className={`vote-btn ${isLiked ? "vote-btn--active" : ""}`}
+          disabled={likePending}
           onClick={() => onInteract(item.post_id, "LIKE", isLiked)}
           aria-pressed={isLiked}
           aria-label={isLiked ? "Remove upvote" : "Upvote post"}
@@ -153,7 +166,12 @@ export function FeedItemRow({
           )}
         </div>
 
-        <button type="button" className="post-title-btn" onClick={handleOpen}>
+        <button
+          type="button"
+          className="post-title-btn"
+          onClick={handleTitleClick}
+          aria-expanded={commentsOpen}
+        >
           {item.title}
         </button>
 
@@ -203,6 +221,7 @@ export function FeedItemRow({
           <button
             type="button"
             className={`action-btn ${isBookmarked ? "action-btn--active" : ""}`}
+            disabled={bookmarkPending}
             onClick={() => onInteract(item.post_id, "BOOKMARK", isBookmarked)}
             aria-pressed={isBookmarked}
           >
@@ -221,18 +240,17 @@ export function FeedItemRow({
             )}
           </button>
 
-          {(metaEntries.length > 0 || devMode) && (
+          {devMode && (
             <button
               type="button"
-              className="action-btn"
-              onClick={handleOpen}
-              aria-expanded={expanded}
+              className={`action-btn ${rawOpen ? "action-btn--active" : ""}`}
+              onClick={() => setRawOpen((prev) => !prev)}
+              aria-expanded={rawOpen}
             >
               <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <circle cx="10" cy="10" r="6.5" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M10 9.5v4M10 6.8h.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                <path d="M7 6L3.5 10 7 14M13 6l3.5 4L13 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <span>{expanded ? "Hide details" : "Details"}</span>
+              <span>{rawOpen ? "Hide JSON" : "Raw JSON"}</span>
             </button>
           )}
 
@@ -303,7 +321,7 @@ export function FeedItemRow({
           </div>
         )}
 
-        {expanded && devMode && (
+        {rawOpen && devMode && (
           <pre className="meta-drawer">
             {item.metadata
               ? JSON.stringify(item.metadata, null, 2)

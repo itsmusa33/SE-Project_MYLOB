@@ -145,6 +145,8 @@
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: border-color var(--ease-ui), background-color var(--ease-ui), color var(--ease-ui);
 }
@@ -154,7 +156,8 @@
   color: var(--ink-primary);
 }
 
-.dev-toggle--on {
+.dev-toggle--on,
+.dev-toggle--on:hover {
   border-color: var(--ink-primary);
   background: var(--ink-primary);
   color: #ffffff;
@@ -164,6 +167,7 @@
   position: relative;
   width: 26px;
   height: 15px;
+  flex-shrink: 0;
   border-radius: 999px;
   background: #c5cbd2;
   transition: background-color var(--ease-ui);
@@ -190,6 +194,10 @@
 
 .dev-toggle-label {
   letter-spacing: 0.01em;
+}
+
+.dev-toggle--on .dev-toggle-label {
+  color: #ffffff;
 }
 
 /* Buttons */
@@ -276,10 +284,32 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: #c5cbd2 transparent;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: 4px;
   padding: 10px 8px;
+}
+
+.left-nav::-webkit-scrollbar,
+.right-rail::-webkit-scrollbar {
+  width: 6px;
+}
+
+.left-nav::-webkit-scrollbar-track,
+.right-rail::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.left-nav::-webkit-scrollbar-thumb,
+.right-rail::-webkit-scrollbar-thumb {
+  background-color: #c5cbd2;
+  border-radius: 999px;
+}
+
+.left-nav::-webkit-scrollbar-thumb:hover,
+.right-rail::-webkit-scrollbar-thumb:hover {
+  background-color: #9aa2aa;
 }
 
 .left-nav-heading {
@@ -504,8 +534,13 @@
   cursor: pointer;
 }
 
-.dev-action-btn:hover {
+.dev-action-btn:hover:not(:disabled) {
   border-color: #8c9298;
+}
+
+.dev-action-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .dev-action-btn--on {
@@ -1056,6 +1091,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: #c5cbd2 transparent;
   padding-right: 4px;
   display: flex;
   flex-direction: column;
@@ -1063,6 +1099,7 @@
 }
 
 .side-card {
+  flex-shrink: 0;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: 4px;
