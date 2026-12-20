@@ -225,6 +225,35 @@ class FeedServiceBehaviour(unittest.TestCase):
         self.assertEqual(page.mode, FeedMode.PERSONALIZED)
         self.assertEqual(len(page.items), 10)
 
+    def test_hub_and_global_cache_snapshots_are_isolated(self):         # FR-11, FR-12
+        s = self.w.s
+        for i in range(8):
+            s.add_post(s.add_user(), hub=HubCategory.COURSES, tags=[self.ai], age_hours=10 + i)
+
+        g1 = self.w.feed.get_feed(self.me, limit=5)
+        h1 = self.w.feed.get_feed(self.me, limit=5, hub_filter=HubCategory.COURSES)
+        self.assertIsNotNone(h1.next_cursor)
+
+        g2 = self.w.feed.get_feed(self.me, limit=5, cursor=g1.next_cursor)
+        self.assertFalse(g2.cursor_expired)
+        self.assertEqual(len(g2.items), 5)
+        self.assertTrue({p.candidate.post_id for p in g1.items}.isdisjoint(
+            {p.candidate.post_id for p in g2.items}
+        ))
+
+        h2 = self.w.feed.get_feed(self.me, limit=5, hub_filter=HubCategory.COURSES, cursor=h1.next_cursor)
+        self.assertFalse(h2.cursor_expired)
+        courses_in_g1 = sum(1 for p in g1.items if p.candidate.hub_category == HubCategory.COURSES)
+        self.assertEqual(len(h2.items), 8 - courses_in_g1 - len(h1.items))
+        self.assertGreater(len(h2.items), 0)
+        self.assertTrue(all(p.candidate.hub_category == HubCategory.COURSES for p in h2.items))
+        self.assertTrue({p.candidate.post_id for p in h1.items}.isdisjoint(
+            {p.candidate.post_id for p in h2.items}
+        ))
+
+        mismatched = self.w.feed.get_feed(self.me, limit=5, cursor=h1.next_cursor)
+        self.assertTrue(mismatched.cursor_expired)
+
 
 class Observers(unittest.TestCase):
     def setUp(self):
