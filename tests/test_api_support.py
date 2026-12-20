@@ -55,6 +55,19 @@ class SettingsTests(unittest.TestCase):
         s = Settings.from_env({"MYLOB_ENV": "production", "MYLOB_JWT_SECRET": "z" * 40})
         self.assertFalse(s.allow_feed_debug)
 
+    def test_database_url_fallback_and_driver_normalization(self):
+        s_pg = Settings.from_env({"DATABASE_URL": "postgresql://u:p@h:5432/db"})
+        self.assertEqual(s_pg.database_url, "postgresql+psycopg://u:p@h:5432/db")
+
+        s_short = Settings.from_env({"DATABASE_URL": "postgres://u:p@h:5432/db"})
+        self.assertEqual(s_short.database_url, "postgresql+psycopg://u:p@h:5432/db")
+
+        s_override = Settings.from_env({
+            "DATABASE_URL": "postgres://ignored:p@h:5432/db",
+            "MYLOB_DATABASE_URL": "postgresql+psycopg://winner:p@h:5432/db",
+        })
+        self.assertEqual(s_override.database_url, "postgresql+psycopg://winner:p@h:5432/db")
+
 
 if __name__ == "__main__":
     unittest.main()

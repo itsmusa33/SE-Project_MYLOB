@@ -8,4 +8,7 @@ loadtest/*.csv
 loadtest/*.html
 frontend/node_modules/
 frontend/dist/
+frontend/.vercel/
+.vercel/
+.railway/
 *.tsbuildinfo

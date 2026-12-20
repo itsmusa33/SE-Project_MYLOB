@@ -7,6 +7,14 @@ from mylob.application.config import FeedConfig
 from mylob.domain.model.values import ScoringWeights
 
 
+def _normalize_database_url(url: str) -> str:
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -40,8 +48,9 @@ class Settings:
             cache_ttl_seconds=int(e.get("MYLOB_CACHE_TTL_SECONDS", 60)),
         )
         origins = tuple(o.strip() for o in e.get("MYLOB_CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip())
+        raw_db_url = e.get("MYLOB_DATABASE_URL") or e.get("DATABASE_URL") or "postgresql+psycopg://mylob:mylob@localhost:5432/mylob"
         return cls(
-            database_url=e.get("MYLOB_DATABASE_URL", "postgresql+psycopg://mylob:mylob@localhost:5432/mylob"),
+            database_url=_normalize_database_url(raw_db_url),
             jwt_secret=secret,
             jwt_ttl_minutes=int(e.get("MYLOB_JWT_TTL_MINUTES", 60)),
             environment=environment,
