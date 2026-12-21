@@ -14,7 +14,21 @@ router = APIRouter(prefix="/api/v1", tags=["feed"])
 logger = logging.getLogger(__name__)
 
 
-@router.get("/feed", response_model=FeedOut)
+@router.get(
+    "/feed",
+    response_model=FeedOut,
+    summary="Get personalized feed",
+    description=(
+        "Retrieve a personalized feed for the authenticated user. "
+        "Supports pagination using a cursor, filtering by hub category, "
+        "and optional debug scoring information for administrators."
+    ),
+    responses={
+        401: {"description": "User is not authenticated or token is invalid"},
+        403: {"description": "Admin role is required to access debug information"},
+        422: {"description": "Invalid query parameters"},
+    },
+)
 def get_feed(
     request: Request,
     limit: int = Query(20, ge=1, le=50),                 # FR-15: >50 -> 422
