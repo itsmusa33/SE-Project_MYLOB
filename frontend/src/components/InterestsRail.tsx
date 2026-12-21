@@ -4,22 +4,16 @@ import type { InterestOut, TopicOut } from "../api/types";
 interface InterestsRailProps {
   topics: TopicOut[];
   interests: InterestOut[];
-  interestsLoaded: boolean;
   saving: boolean;
   error: string | null;
-  devMode: boolean;
-  onOpenCompose: () => void;
   onSaveInterests: (topicIds: number[]) => Promise<void>;
 }
 
 export function InterestsRail({
   topics,
   interests,
-  interestsLoaded,
   saving,
   error,
-  devMode,
-  onOpenCompose,
   onSaveInterests,
 }: InterestsRailProps) {
   const [selected, setSelected] = useState<number[]>([]);
@@ -46,128 +40,81 @@ export function InterestsRail({
   }
 
   return (
-    <aside className="right-rail" aria-label="Community info and topics">
-      <section className="side-card">
-        <div className="side-card-banner" aria-hidden="true" />
-        <div className="side-card-body">
-          <h2 className="side-card-title">About MYLOB</h2>
-          <p className="side-card-copy">
-            A calm campus feed for sharing projects, course notes, questions, events, and study
-            groups across eight hubs.
-          </p>
-          <div className="side-stats">
-            <div>
-              <div className="side-stat-num">8</div>
-              <div className="side-stat-label">Hubs</div>
-            </div>
-            <div>
-              <div className="side-stat-num">{topics.length || 8}</div>
-              <div className="side-stat-label">Topics</div>
-            </div>
-            <div>
-              <div className="side-stat-num">{interests.length}</div>
-              <div className="side-stat-label">Selected</div>
-            </div>
+    <aside className="rail" aria-label="Interests and ranking reference">
+      <section className="rail-panel">
+        <h2 className="rail-heading">Topic interests</h2>
+        <p className="rail-copy">
+          Select 3–10 topics. Explicit selections start at 0.600 affinity and evolve as you
+          click, like, comment, or bookmark.
+        </p>
+
+        {error && (
+          <div className="notice notice--err" style={{ marginBottom: 12 }}>
+            {error}
           </div>
+        )}
+
+        <div className="topic-grid">
+          {topics.map((topic) => {
+            const isSelected = selected.includes(topic.id);
+            const aff = affinityByTopic.get(topic.id);
+            return (
+              <button
+                key={topic.id}
+                type="button"
+                className={`topic-option ${isSelected ? "topic-option--selected" : ""}`}
+                onClick={() => toggle(topic.id)}
+                aria-pressed={isSelected}
+              >
+                <span className="topic-option-name">{topic.name}</span>
+                <span className="topic-option-aff">
+                  {aff !== undefined ? aff.toFixed(3) : isSelected ? "new 0.600" : "—"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="rail-footer">
+          <span className="count-mono">
+            {selected.length} / {minRequired}–10 selected
+          </span>
           <button
             type="button"
-            className="btn btn--primary btn--full"
-            onClick={onOpenCompose}
+            className="btn btn--sm btn--primary"
+            disabled={!validCount || saving || (!dirty && interests.length > 0)}
+            onClick={() => void onSaveInterests(selected)}
           >
-            Create Post
+            {saving ? "Saving..." : "Save interests"}
           </button>
         </div>
       </section>
 
-      <section className="side-card">
-        <div className="side-card-body">
-          <h2 className="side-card-title">Your topics</h2>
-          <p className="side-card-copy">
-            {!interestsLoaded
-              ? "Loading your saved topics..."
-              : `Pick ${minRequired > 0 ? "3 to 10" : "up to 10"} topics to shape what shows up first in your home feed.`}
-          </p>
-
-          {error && (
-            <div className="notice notice--err" style={{ marginBottom: 10, marginTop: 0 }}>
-              {error}
-            </div>
-          )}
-
-          <div className="topic-grid">
-            {topics.map((topic) => {
-              const isSelected = selected.includes(topic.id);
-              const aff = affinityByTopic.get(topic.id);
-              return (
-                <button
-                  key={topic.id}
-                  type="button"
-                  className={`topic-option ${isSelected ? "topic-option--selected" : ""}`}
-                  onClick={() => toggle(topic.id)}
-                  aria-pressed={isSelected}
-                >
-                  <span className="topic-option-left">
-                    <span className={`topic-check ${isSelected ? "topic-check--on" : ""}`} aria-hidden="true">
-                      {isSelected && (
-                        <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
-                          <path d="M2.2 6.2l2.5 2.5L9.8 3.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      )}
-                    </span>
-                    <span className="topic-option-name">{topic.name}</span>
-                  </span>
-                  {devMode && (
-                    <span className="topic-option-aff">
-                      {aff !== undefined ? aff.toFixed(3) : isSelected ? "new 0.600" : "—"}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="side-card-footer">
-            <span className="count-label">{selected.length} selected</span>
-            <button
-              type="button"
-              className="btn btn--sm btn--primary"
-              disabled={!validCount || saving || (!dirty && interests.length > 0)}
-              onClick={() => void onSaveInterests(selected)}
-            >
-              {saving ? "Saving..." : "Save topics"}
-            </button>
-          </div>
-        </div>
+      <section className="rail-panel">
+        <h2 className="rail-heading">Ranking weights</h2>
+        <p className="rail-copy">
+          Candidates from the last 14 days (followed, topic matches, trending) are scored
+          linearly:
+        </p>
+        <ul className="formula-list">
+          <li className="formula-item">
+            <span>Interest match</span>
+            <span className="formula-weight">0.40</span>
+          </li>
+          <li className="formula-item">
+            <span>Recency (48h half-life)</span>
+            <span className="formula-weight">0.25</span>
+          </li>
+          <li className="formula-item">
+            <span>Log-damped engagement</span>
+            <span className="formula-weight">0.20</span>
+          </li>
+          <li className="formula-item">
+            <span>Follow affinity</span>
+            <span className="formula-weight">0.15</span>
+          </li>
+        </ul>
       </section>
-
-      {devMode && (
-        <section className="side-card side-card--dev">
-          <div className="side-card-body">
-            <h2 className="side-card-title side-card-title--dev">Algorithm weights</h2>
-            <p className="side-card-copy">
-              Linear score over 14-day candidates (followed authors, topic matches, trending):
-            </p>
-            <ul className="formula-list">
-              <li className="formula-item">
-                <span>Interest match</span>
-                <span className="formula-weight">0.40</span>
-              </li>
-              <li className="formula-item">
-                <span>Recency (48h half-life)</span>
-                <span className="formula-weight">0.25</span>
-              </li>
-              <li className="formula-item">
-                <span>Log-damped engagement</span>
-                <span className="formula-weight">0.20</span>
-              </li>
-              <li className="formula-item">
-                <span>Follow affinity</span>
-                <span className="formula-weight">0.15</span>
-              </li>
-            </ul>
-          </div>
-        </section>
-      )}
     </aside>
   );
 }
